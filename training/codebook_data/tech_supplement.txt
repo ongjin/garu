@@ -727,3 +727,7 @@
 # Film terminology (issue #10)
 감광	NNG	200
 감광성	NNG	200
+
+# Bakery terminology (issue #11)
+데니시	NNG	200
+페이스트리	NNG	200

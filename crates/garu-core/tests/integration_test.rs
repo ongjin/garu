@@ -8,6 +8,22 @@ fn load_analyzer() -> Analyzer {
 }
 
 #[test]
+fn danish_bakery_terms() {
+    let analyzer = load_analyzer();
+    for pastry in ["페이스트리", "퀸아망"] {
+        let input = format!("데니시 식빵 데니시 {pastry}");
+        assert_analysis(&analyzer, &input, &[
+            ("데니시", Pos::NNG), ("식빵", Pos::NNG), ("데니시", Pos::NNG), (pastry, Pos::NNG),
+        ]);
+    }
+
+    assert_analysis(&analyzer, "데니시", &[("데니시", Pos::NNG)]);
+    assert_analysis(&analyzer, "페이스트리", &[("페이스트리", Pos::NNG)]);
+    assert_analysis(&analyzer, "페이스트리를", &[("페이스트리", Pos::NNG), ("를", Pos::JKO)]);
+    assert_analysis(&analyzer, "데니가", &[("데니", Pos::NNP), ("가", Pos::JKS)]);
+}
+
+#[test]
 fn gamgwang_in_film_terms() {
     let analyzer = load_analyzer();
     let result = analyzer.analyze("화학식 감광된 사진인화지, 미노광 감광X-선필름, 미노광 감광사진필름, 미노광 감광성 필름");
