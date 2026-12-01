@@ -8,6 +8,23 @@ fn load_analyzer() -> Analyzer {
 }
 
 #[test]
+fn gamgwang_in_film_terms() {
+    let analyzer = load_analyzer();
+    let result = analyzer.analyze("화학식 감광된 사진인화지, 미노광 감광X-선필름, 미노광 감광사진필름, 미노광 감광성 필름");
+    let tokens: Vec<_> = result.tokens.iter().map(|t| (t.text.as_str(), t.pos)).collect();
+
+    let expected: &[&[(&str, Pos)]] = &[
+        &[("감광", Pos::NNG), ("되", Pos::XSV), ("ㄴ", Pos::ETM)],
+        &[("감광", Pos::NNG), ("X", Pos::SL)],
+        &[("감광", Pos::NNG), ("사진", Pos::NNG)],
+        &[("감광성", Pos::NNG), ("필름", Pos::NNG)],
+    ];
+    for &sequence in expected {
+        assert!(tokens.windows(sequence.len()).any(|w| w == sequence), "missing {sequence:?} in {tokens:?}");
+    }
+}
+
+#[test]
 fn product_model_boundaries() {
     let analyzer = load_analyzer();
     for number in 20..=26 {

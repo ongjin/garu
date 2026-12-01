@@ -723,3 +723,7 @@
 그레이딩	NNG	200
 트랜셉트	NNG	200
 스타인벡	NNP	200
+
+# Film terminology (issue #10)
+감광	NNG	200
+감광성	NNG	200
