@@ -138,7 +138,11 @@ impl CodebookAnalyzer {
             }
             if witness.is_none() && (self.eojeol_cache.contains_key(word) || self.suffix_map.contains_key(word)
                 || arcs[at(start)].iter().any(|a| a.end == end && (nominal(&a.morphemes)
-                    || matches!(a.morphemes.as_slice(), [(_, Pos::VV | Pos::VA | Pos::VX), .., (_, Pos::ETM)])
+                    // 피/VV + 묻/VV 은/ETM also admits 피/NNG, independently
+                    // attested in 피를. Keep the whole-verb guard without that evidence.
+                    || matches!(a.morphemes.as_slice(), [(first, Pos::VV | Pos::VA | Pos::VX), tail @ ..]
+                        if tail.last().is_some_and(|(_, pos)| *pos == Pos::ETM)
+                            && !(verb_modifier(tail) && self.object_noun(first)))
                     || a.morphemes.iter().any(|(_, p)| matches!(p, Pos::XSV | Pos::XSA)))))
             {
                 continue;

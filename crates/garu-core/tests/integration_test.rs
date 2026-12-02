@@ -8,6 +8,23 @@ fn load_analyzer() -> Analyzer {
 }
 
 #[test]
+fn stained_noun_modifiers() {
+    use Pos::{ETM, JKO, NNG, VV};
+    let mut analyzer = load_analyzer();
+    for input in ["피묻은 트로피를", "피 묻은 트로피를", "피묻은트로피를"] {
+        assert_analysis(&analyzer, input, &[("피", NNG), ("묻", VV), ("은", ETM), ("트로피", NNG), ("를", JKO)]);
+    }
+    for (noun, head) in [("피", "옷"), ("흙", "신발"), ("먼지", "가방")] {
+        let input = format!("{noun}묻은 {head}");
+        assert_analysis(&analyzer, &input, &[(noun, NNG), ("묻", VV), ("은", ETM), (head, NNG)]);
+    }
+    let nominalized = analyzer.analyze("국정 발목 잡기한 것");
+    assert!(!nominalized.tokens.iter().any(|t| t.text == "기하" && t.pos == VV));
+    analyzer.add_user_word("피묻은", Pos::NNP, Some(100_000));
+    assert_analysis(&analyzer, "피묻은 트로피", &[("피묻은", Pos::NNP), ("트로피", NNG)]);
+}
+
+#[test]
 fn joined_adnominal_list() {
     use Pos::{ETM, NNG, VV};
     let analyzer = load_analyzer();
