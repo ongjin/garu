@@ -8,6 +8,9 @@ use crate::codebook::{CodebookAnalyzer, compat_to_combining_jongseong, normalize
 use crate::hangul_input::HangulInput;
 use crate::types::{AnalyzeResult, Pos, Token};
 
+mod tool_nouns;
+mod closed_heads;
+
 /// 런타임 동작 옵션. 기본값은 production-safe.
 #[derive(Debug, Clone)]
 pub struct AnalyzerOptions {
@@ -72,6 +75,7 @@ impl Analyzer {
     pub fn analyze(&self, text: &str) -> AnalyzeResult {
         let input = HangulInput::new(text);
         let mut result = self.analyze_inner(&input.text);
+        self.recover_closed_heads(&input.text, &mut result.tokens);
         self.finish_tokens(&input, &mut result.tokens, OutputPath::Selected);
         result
     }
@@ -79,6 +83,13 @@ impl Analyzer {
     fn finish_tokens(&self, input: &HangulInput<'_>, tokens: &mut Vec<Token>, path: OutputPath) {
         self.codebook.apply_context_cache(&input.text, tokens);
         self.codebook.apply_context_rules(&input.text, tokens);
+        self.check_bare_objects(&input.text, tokens);
+        if input.text.contains("가는") || input.text.contains("파는") || input.text.contains("조이는") {
+            crate::adnominal_context::resolve(&input.text, tokens, &self.codebook);
+        }
+        if input.text.contains(['칼', '천', '화']) {
+            self.restore_tool_nouns(&input.text, tokens);
+        }
         if self.codebook.standard_promise_endings && input.text.contains("게요") {
             self.split_promise_endings(tokens);
         }
@@ -291,8 +302,22 @@ impl Analyzer {
     pub fn analyze_topn(&self, text: &str, n: usize) -> Vec<AnalyzeResult> {
         let input = HangulInput::new(text);
         let mut results = self.rerank_candidates(&input.text, n);
+        let mut can_merge = input.text.contains(['칼', '천', '화']) || input.text.contains("가는")
+            || input.text.contains("파는") || input.text.contains("조이는");
         for result in &mut results {
+            can_merge |= self.recover_closed_heads(&input.text, &mut result.tokens);
             self.finish_tokens(&input, &mut result.tokens, OutputPath::Candidate);
+        }
+        if can_merge {
+            // Different search paths may now have the same public form and POS.
+            for i in (1..results.len()).rev() {
+                let tokens = &results[i].tokens;
+                if results[..i].iter().any(|r| r.tokens.len() == tokens.len()
+                    && r.tokens.iter().zip(tokens).all(|(a, b)| a.text == b.text && a.pos == b.pos
+                        && a.start == b.start && a.end == b.end)) {
+                    results.remove(i);
+                }
+            }
         }
         results
     }

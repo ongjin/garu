@@ -731,3 +731,11 @@
 # Bakery terminology (issue #11)
 데니시	NNG	200
 페이스트리	NNG	200
+
+# Garment and hoof terms, and the legal noun 감치 (issue #12)
+옷단	NNG	200
+치맛단	NNG	200
+바짓단	NNG	200
+소맷단	NNG	200
+말굽	NNG	200
+감치	NNG	200

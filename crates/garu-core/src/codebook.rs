@@ -1,5 +1,7 @@
 //! Codebook-based morphological analyzer (lattice + Viterbi).
 
+mod adnominal;
+
 use std::collections::HashMap as StdHashMap;
 
 /// Module-local map alias using a fast non-cryptographic hasher (FxHash-style).
@@ -200,8 +202,13 @@ fn split_jongseong(ch: char) -> Option<(char, char)> {
     Some((char::from_u32(base).unwrap(), jamo))
 }
 
+/// Present, retrospective, past and prospective adnominals end in ㄴ or ㄹ.
+pub(crate) fn adnominal_coda(ch: char) -> bool {
+    matches!(split_jongseong(ch), Some((_, 'ㄴ' | 'ㄹ')))
+}
+
 /// Decompose a Hangul syllable into (chosung, jungsung, jongseong) indices.
-fn decompose_hangul(ch: char) -> Option<(u32, u32, u32)> {
+pub(crate) fn decompose_hangul(ch: char) -> Option<(u32, u32, u32)> {
     let code = ch as u32;
     if code < 0xAC00 || code > 0xD7A3 { return None; }
     let offset = code - 0xAC00;
@@ -1737,8 +1744,10 @@ impl CodebookAnalyzer {
         char_to_byte.push(byte_offset); // sentinel for end
 
         let has_geyo = self.standard_promise_endings && text.contains("게요");
+        let mut arc_starts = Vec::with_capacity(n + 1);
         // For each starting position, try strategies A, B, C
         for i in 0..n {
+            arc_starts.push(arcs.len());
             if chars[i].is_whitespace() {
                 continue; // spaces handled in Viterbi
             }
@@ -2401,6 +2410,8 @@ impl CodebookAnalyzer {
                 self.add_promise_arcs(word, i, first_arc, &mut arcs);
             }
         }
+        arc_starts.push(arcs.len());
+        self.add_adnominal_arcs(text, &chars, &char_to_byte, &arc_starts, &mut arcs);
 
         // Inject VCP+EF arcs for "입니다/입니까" patterns.
         // These high-frequency endings often lose to dictionary entries like 진입/NNG.

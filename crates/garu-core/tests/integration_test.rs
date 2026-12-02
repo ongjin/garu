@@ -8,6 +8,167 @@ fn load_analyzer() -> Analyzer {
 }
 
 #[test]
+fn joined_adnominal_list() {
+    use Pos::{ETM, NNG, VV};
+    let analyzer = load_analyzer();
+    let cases = [
+        ("귀", "뚫", "기구"), ("재", "거르", "체"), ("털", "깎", "가위"),
+        ("옷단", "감치", "기계"), ("말굽", "깎", "칼"), ("고기", "다지", "칼"),
+    ];
+    let mut phrases = Vec::new();
+    let mut all_tokens = Vec::new();
+    for (noun, verb, head) in cases {
+        let phrase = format!("{noun}{verb}는 {head}");
+        let tokens = [(noun, NNG), (verb, VV), ("는", ETM), (head, NNG)];
+        assert_analysis(&analyzer, &phrase, &tokens);
+        phrases.push(phrase);
+        all_tokens.extend(tokens);
+    }
+    assert_analysis(&analyzer, &phrases.join(" "), &all_tokens);
+}
+
+#[test]
+fn joined_adnominal_forms() {
+    use Pos::{ETM, NNG, VV};
+    let analyzer = load_analyzer();
+    for (surface, noun, stem, ending, head) in [
+        ("병따는", "병", "따", "는", "도구"), ("실꿰는", "실", "꿰", "는", "바늘"),
+        ("손씻는", "손", "씻", "는", "아이"), ("물긷는", "물", "긷", "는", "사람"),
+        ("서류접는", "서류", "접", "는", "기계"), ("책읽은", "책", "읽", "은", "학생"),
+        ("실꿴", "실", "꿰", "ㄴ", "바늘"), ("책읽을", "책", "읽", "을", "사람"),
+        ("나무벨", "나무", "베", "ㄹ", "사람"), ("빵구운", "빵", "굽", "ㄴ", "사람"),
+        ("빵구울", "빵", "굽", "ㄹ", "사람"),
+        ("책읽던", "책", "읽", "던", "학생"),
+    ] {
+        let input = format!("{surface} {head}");
+        assert_analysis(&analyzer, &input, &[(noun, NNG), (stem, VV), (ending, ETM), (head, NNG)]);
+    }
+    assert_analysis(&analyzer, "종이를접는 아이", &[
+        ("종이", NNG), ("를", Pos::JKO), ("접", VV), ("는", ETM), ("아이", NNG),
+    ]);
+    assert_analysis(&analyzer, "나무깎았던 사람", &[
+        ("나무", NNG), ("깎", VV), ("았", Pos::EP), ("던", ETM), ("사람", NNG),
+    ]);
+}
+
+#[test]
+fn ambiguous_present_modifiers() {
+    use Pos::{ETM, NNG, VV};
+    let analyzer = load_analyzer();
+    for (input, noun, stem, head) in [
+        ("비오는 날", "비", "오", "날"), ("학교가는 버스", "학교", "가", "버스"),
+        ("시험치는 날", "시험", "치", "날"), ("소풍가는 날", "소풍", "가", "날"),
+        ("기타치는 사람", "기타", "치", "사람"), ("한식파는 곳", "한식", "팔", "곳"),
+        ("한식 파는 곳", "한식", "팔", "곳"), ("땅파는 기계", "땅", "파", "기계"),
+        ("병아리파는 아저씨", "병아리", "팔", "아저씨"), ("우물파는 사람", "우물", "파", "사람"),
+    ] {
+        assert_analysis(&analyzer, input, &[(noun, NNG), (stem, VV), ("는", ETM), (head, NNG)]);
+    }
+    let name = analyzer.analyze("비오는 래퍼다");
+    assert_eq!((&*name.tokens[0].text, name.tokens[0].pos), ("비오", Pos::NNP));
+}
+
+#[test]
+fn attached_adnominal_heads() {
+    use Pos::{ETM, NNG, VV};
+    let analyzer = load_analyzer();
+    for (object, verb, head) in [
+        ("귀", "뚫", "기구"), ("재", "거르", "체"), ("털", "깎", "가위"),
+        ("옷단", "감치", "기계"), ("말굽", "깎", "칼"), ("고기", "다지", "칼"),
+        ("병", "따", "도구"), ("손", "씻", "아이"),
+    ] {
+        let expected = [(object, NNG), (verb, VV), ("는", ETM), (head, NNG)];
+        for input in [format!("{object}{verb}는{head}"), format!("{object} {verb}는{head}")] {
+            assert_analysis(&analyzer, &input, &expected);
+            let result = analyzer.analyze(&input);
+            let end = input.chars().count();
+            let start = input.find(' ').map_or(0, |_| object.chars().count() + 1);
+            assert!(result.tokens[1..].iter().all(|t| (t.start, t.end) == (start, end)), "{input}");
+        }
+    }
+    for (input, noun, verb, head, particle, tag) in [
+        ("귀뚫는기구를", "귀", "뚫", "기구", "를", Pos::JKO),
+        ("털깎는가위로", "털", "깎", "가위", "로", Pos::JKB),
+        ("말굽깎는칼은", "말굽", "깎", "칼", "은", Pos::JX),
+    ] {
+        assert_analysis(&analyzer, input, &[(noun, NNG), (verb, VV), ("는", ETM), (head, NNG), (particle, tag)]);
+    }
+    for (input, object, stem, ending, head) in [
+        ("실꿴바늘", "실", "꿰", "ㄴ", "바늘"), ("실 꿴바늘", "실", "꿰", "ㄴ", "바늘"),
+        ("나무벨사람", "나무", "베", "ㄹ", "사람"), ("병딴도구", "병", "따", "ㄴ", "도구"),
+        ("물마실컵", "물", "마시", "ㄹ", "컵"),
+    ] {
+        assert_analysis(&analyzer, input, &[(object, NNG), (stem, VV), (ending, ETM), (head, NNG)]);
+    }
+    for (input, name) in [
+        ("말굽깎는칼 세이건", "칼"), ("과일 자르는칼 교수", "칼"), ("유리 닦는천 차관", "천"),
+    ] {
+        let tokens = analyzer.analyze(input).tokens;
+        assert!(tokens.iter().any(|t| t.text == name && t.pos == Pos::NNP), "{input}: {tokens:?}");
+    }
+    for (object, predicate, stem, ending, head) in [
+        ("콩", "가는", "갈", "는", "맷돌"), ("먼지", "터는", "털", "는", "솔"),
+        ("빨래", "너는", "널", "는", "건조대"), ("짐", "실을", "싣", "을", "트럭"),
+        ("쇠", "녹이는", "녹이", "는", "화로"), ("천", "짜는", "짜", "는", "베틀"),
+        ("옷", "입을", "입", "을", "인형"),
+    ] {
+        for gap in ["", " "] {
+            for head_gap in ["", " "] {
+                let input = format!("{object}{gap}{predicate}{head_gap}{head}");
+                assert_analysis(&analyzer, &input, &[(object, NNG), (stem, VV), (ending, ETM), (head, NNG)]);
+            }
+        }
+    }
+}
+
+#[test]
+fn joined_adnominal_controls() {
+    let mut analyzer = load_analyzer();
+    for (input, stem) in [
+        ("기다리는 사람", "기다리"), ("꿈꾸는 사람", "꿈꾸"),
+        ("빛나는 보석", "빛나"), ("손꼽는 명소", "손꼽"),
+    ] {
+        let tokens = analyzer.analyze(input).tokens;
+        assert_eq!((tokens[0].text.as_str(), tokens[0].pos), (stem, Pos::VV), "{input}");
+    }
+    assert_analysis(&analyzer, "재검토하는 사업", &[
+        ("재", Pos::XPN), ("검토", Pos::NNG), ("하", Pos::XSV),
+        ("는", Pos::ETM), ("사업", Pos::NNG),
+    ]);
+    assert_analysis(&analyzer, "책상은 가구다", &[
+        ("책상", Pos::NNG), ("은", Pos::JX), ("가구", Pos::NNG), ("이", Pos::VCP), ("다", Pos::EF),
+    ]);
+    for (input, protected) in [
+        ("이웃들은 좋은 사람들이다", vec![("이웃", Pos::NNG), ("들", Pos::XSN), ("은", Pos::JX)]),
+        ("기대한 결과", vec![("기대", Pos::NNG), ("하", Pos::XSV), ("ㄴ", Pos::ETM)]),
+        ("시장에선 물건을 판다", vec![("시장", Pos::NNG)]),
+    ] {
+        let result = analyzer.analyze(input);
+        let parts: Vec<_> = result.tokens.iter().map(|t| (t.text.as_str(), t.pos)).collect();
+        assert!(parts.starts_with(&protected), "{input}: {parts:?}");
+    }
+    analyzer.add_user_word("귀뚫는", Pos::NNP, Some(100_000));
+    assert_analysis(&analyzer, "귀뚫는 기구", &[("귀뚫는", Pos::NNP), ("기구", Pos::NNG)]);
+    analyzer.add_user_word("맷돌", Pos::NNP, Some(100_000));
+    for input in ["원두 가는 맷돌", "원두가는 맷돌"] {
+        let tokens = analyzer.analyze(input).tokens;
+        assert!(tokens.iter().any(|t| t.text == "가" && t.pos == Pos::VV), "{input}");
+        assert!(tokens.iter().any(|t| t.text == "맷돌" && t.pos == Pos::NNP), "{input}");
+    }
+    let cause = analyzer.analyze("사람을 태우는 화로 인해 스트레스가 크다");
+    assert!(cause.tokens.windows(2).any(|w| w[0].text == "화" && w[1].text == "로"
+        && w[1].pos == Pos::JKB));
+    for (text, noun) in [("과일을 자르는 칼\n세이건은 천문학자다", "칼"),
+                         ("유리 닦는 천\n천문학을 좋아한다", "천")] {
+        assert!(analyzer.analyze(text).tokens.iter().any(|t| t.text == noun && t.pos == Pos::NNG), "{text}");
+    }
+    for input in ["석갈비", "강난희 씨", "배준호 감독", "양벌규정이", "달튼공장과의"] {
+        let tokens = analyzer.analyze(input).tokens;
+        assert!(!tokens.iter().any(|t| t.pos == Pos::VV), "{input}: {tokens:?}");
+    }
+}
+
+#[test]
 fn danish_bakery_terms() {
     let analyzer = load_analyzer();
     for pastry in ["페이스트리", "퀸아망"] {
@@ -1370,4 +1531,167 @@ fn test_issue9_joined_hwahakje() {
     let hwahakje = [("화학", Pos::NNG), ("제", Pos::XSN)];
     assert_eq!(got.windows(2).filter(|w| *w == hwahakje).count(), 2, "{got:?}");
     assert!(!got.contains(&("학제", Pos::NNG)), "{got:?}");
+}
+
+#[test]
+fn kal_in_tool_and_name_contexts() {
+    let mut analyzer = load_analyzer();
+    for (text, pos) in [
+        ("과일을 자르는 칼", Pos::NNG),
+        ("눈썹 깎는 칼", Pos::NNG),
+        ("사과를 잘랐던 칼", Pos::NNG),
+        ("뼈를 발라내는 칼", Pos::NNG),
+        ("고기를 다지는 칼 손잡이", Pos::NNG),
+        ("장인이 만든 칼 등을 모았다.", Pos::NNG),
+        ("작은 칼 한 자루를 챙겼다.", Pos::NNG),
+        ("상인이 소개한 칼 세 자루가 전시됐다.", Pos::NNG),
+        ("과일을 자르는 칼을 주세요.", Pos::NNG),
+        ("눈썹 깎는 칼.", Pos::NNG),
+        ("칼 마르크스", Pos::NNP),
+        ("과일을 자르는 칼 세이건의 사진", Pos::NNP),
+        ("과일을 자르는 칼 씨", Pos::NNP),
+        ("과일을 자르는 칼 교수", Pos::NNP),
+        ("과일을 자르는 칼 교수가 읽은 책", Pos::NNP),
+        ("빵을 자르는 칼 3세", Pos::NNP),
+        ("스웨덴에서 온 칼", Pos::NNP),
+    ] {
+        let result = analyzer.analyze(text);
+        let kal: Vec<_> = result.tokens.iter().filter(|t| t.text == "칼").map(|t| t.pos).collect();
+        assert_eq!(kal, [pos], "{text}");
+    }
+    for text in ["과일을 자르는 칼 고기를 다지는 칼", "과일을 자르는 칼 고기 다지는 칼"] {
+        let result = analyzer.analyze(text);
+        let kal: Vec<_> = result.tokens.iter().filter(|t| t.text == "칼").map(|t| t.pos).collect();
+        assert_eq!(kal, [Pos::NNG, Pos::NNG], "{text}");
+    }
+
+    analyzer.add_user_word("칼", Pos::NNP, None);
+    assert_analysis(&analyzer, "과일을 자르는 칼", &[
+        ("과일", Pos::NNG), ("을", Pos::JKO), ("자르", Pos::VV), ("는", Pos::ETM), ("칼", Pos::NNP),
+    ]);
+}
+
+#[test]
+fn cloth_and_brazier_heads() {
+    let mut analyzer = load_analyzer();
+    for text in ["유리 닦는 천", "유리닦는 천", "안경을 닦는 천.", "유리를 닦았던 천 조각",
+                 "부드러운 천이나 솔", "바느질하지 않은 흰 천 2장을 두르고 걸었다.",
+                 "안경닦는 천 조리하는 화덕"] {
+        assert!(surface_pos(&analyzer, text).contains(&("천".into(), Pos::NNG)), "{text}");
+    }
+    for (text, expected_span) in [("쇠 녹이는 화로", "화로"), ("쇠를 녹인 화로", "화로"),
+                                   ("고기를 굽는 화로를 샀다.", "화로를")] {
+        let result = analyzer.analyze(text);
+        let head = result.tokens.iter().find(|t| t.text == "화로" && t.pos == Pos::NNG)
+            .unwrap_or_else(|| panic!("{text}: {:?}", result.tokens));
+        let span: String = text.chars().skip(head.start).take(head.end - head.start).collect();
+        assert_eq!(span, expected_span, "{text}");
+    }
+    assert!(surface_pos(&analyzer, "유리를 닦는 천 교수").contains(&("천".into(), Pos::NNP)));
+    assert!(surface_pos(&analyzer, "유리를 닦는 천 씨").contains(&("천".into(), Pos::NNP)));
+    assert!(surface_pos(&analyzer, "안경을 닦는 천 원짜리 상품").contains(&("천".into(), Pos::NR)));
+    for text in ["가슴에 쌓인 화로 잠을 못 잤다.", "첫 화로 시작합니다."] {
+        let result = surface_pos(&analyzer, text);
+        assert!(result.windows(2).any(|w| w[0].0 == "화" && w[1] == ("로".into(), Pos::JKB)), "{text}");
+    }
+    analyzer.add_user_word("화로", Pos::NNP, None);
+    assert!(surface_pos(&analyzer, "쇠 녹이는 화로").contains(&("화로".into(), Pos::NNP)));
+}
+
+#[test]
+fn tool_description_nouns() {
+    let analyzer = load_analyzer();
+    for noun in ["옷단", "치맛단", "바짓단", "소맷단", "말굽"] {
+        assert_analysis(&analyzer, noun, &[(noun, Pos::NNG)]);
+        assert_analysis(&analyzer, &format!("{noun}을"), &[(noun, Pos::NNG), ("을", Pos::JKO)]);
+    }
+    for hem in ["치맛단", "바짓단", "소맷단"] {
+        assert_analysis(&analyzer, &format!("{hem}감치는 기계"), &[
+            (hem, Pos::NNG), ("감치", Pos::VV), ("는", Pos::ETM), ("기계", Pos::NNG),
+        ]);
+    }
+    assert_analysis(&analyzer, "재를", &[("재", Pos::NNG), ("를", Pos::JKO)]);
+    assert_analysis(&analyzer, "재검토", &[("재", Pos::XPN), ("검토", Pos::NNG)]);
+    assert_analysis(&analyzer, "천 개", &[("천", Pos::NR), ("개", Pos::NNB)]);
+    assert_analysis(&analyzer, "천 교수는 강단에 섰다", &[
+        ("천", Pos::NNP), ("교수", Pos::NNG), ("는", Pos::JX), ("강단", Pos::NNG),
+        ("에", Pos::JKB), ("서", Pos::VV), ("었", Pos::EP), ("다", Pos::EF),
+    ]);
+}
+
+#[test]
+fn gamchi_verb_and_noun() {
+    let analyzer = load_analyzer();
+    assert_analysis(&analyzer, "옷단을 감치는 기계", &[
+        ("옷단", Pos::NNG), ("을", Pos::JKO), ("감치", Pos::VV), ("는", Pos::ETM), ("기계", Pos::NNG),
+    ]);
+    assert_analysis(&analyzer, "천을 감치다", &[
+        ("천", Pos::NNG), ("을", Pos::JKO), ("감치", Pos::VV), ("다", Pos::EF),
+    ]);
+    assert_analysis(&analyzer, "천을 감쳤다", &[
+        ("천", Pos::NNG), ("을", Pos::JKO), ("감치", Pos::VV), ("었", Pos::EP), ("다", Pos::EF),
+    ]);
+    assert_analysis(&analyzer, "감치 명령", &[("감치", Pos::NNG), ("명령", Pos::NNG)]);
+    assert_analysis(&analyzer, "일찌감치", &[("일찌감치", Pos::MAG)]);
+}
+
+#[test]
+fn joi_verb_and_name() {
+    let mut analyzer = load_analyzer();
+    assert_analysis(&analyzer, "조이", &[("조이", Pos::NNP)]);
+    for text in ["나사조이는 공구", "나사 조이는 공구"] {
+        assert_analysis(&analyzer, text, &[
+            ("나사", Pos::NNG), ("조이", Pos::VV), ("는", Pos::ETM), ("공구", Pos::NNG),
+        ]);
+    }
+    assert_analysis(&analyzer, "나사를 조이는 공구", &[
+        ("나사", Pos::NNG), ("를", Pos::JKO), ("조이", Pos::VV), ("는", Pos::ETM), ("공구", Pos::NNG),
+    ]);
+    assert_analysis(&analyzer, "나사를 조였다", &[
+        ("나사", Pos::NNG), ("를", Pos::JKO), ("조이", Pos::VV), ("었", Pos::EP), ("다", Pos::EF),
+    ]);
+    assert_analysis(&analyzer, "가수 조이가 왔다", &[
+        ("가수", Pos::NNG), ("조이", Pos::NNP), ("가", Pos::JKS), ("오", Pos::VV), ("았", Pos::EP), ("다", Pos::EF),
+    ]);
+    assert_analysis(&analyzer, "가수 조이는 무대에서 노래했다", &[
+        ("가수", Pos::NNG), ("조이", Pos::NNP), ("는", Pos::JX), ("무대", Pos::NNG),
+        ("에서", Pos::JKB), ("노래", Pos::NNG), ("하", Pos::XSV), ("았", Pos::EP), ("다", Pos::EF),
+    ]);
+    assert_analysis(&analyzer, "가수가 조이는 나사", &[
+        ("가수", Pos::NNG), ("가", Pos::JKS), ("조이", Pos::VV), ("는", Pos::ETM), ("나사", Pos::NNG),
+    ]);
+    analyzer.add_user_word("조이", Pos::VV, None);
+    assert!(analyzer.analyze("가수 조이는 무대에 섰다").tokens.iter()
+        .any(|t| t.text == "조이" && t.pos == Pos::VV));
+}
+
+#[test]
+fn grinding_and_motion_verbs() {
+    let mut analyzer = load_analyzer();
+    for (object, head) in [("콩", "맷돌"), ("원두", "분쇄기"), ("칼", "숫돌")] {
+        for sep in ["", " "] {
+            assert_analysis(&analyzer, &format!("{object}{sep}가는 {head}"), &[
+                (object, Pos::NNG), ("갈", Pos::VV), ("는", Pos::ETM), (head, Pos::NNG),
+            ]);
+        }
+    }
+    assert_analysis(&analyzer, "칼을 가는 숫돌", &[
+        ("칼", Pos::NNG), ("을", Pos::JKO), ("갈", Pos::VV), ("는", Pos::ETM), ("숫돌", Pos::NNG),
+    ]);
+    for (object, head) in [("학교", "길"), ("이사", "사람"), ("원두", "길"), ("학교", "맷돌")] {
+        assert_analysis(&analyzer, &format!("{object}가는 {head}"), &[
+            (object, Pos::NNG), ("가", Pos::VV), ("는", Pos::ETM), (head, Pos::NNG),
+        ]);
+    }
+    assert_analysis(&analyzer, "맷돌을 사러 가는 길", &[
+        ("맷돌", Pos::NNG), ("을", Pos::JKO), ("사", Pos::VV), ("러", Pos::EC),
+        ("가", Pos::VV), ("는", Pos::ETM), ("길", Pos::NNG),
+    ]);
+    assert_analysis(&analyzer, "원두 가는\n분쇄기", &[
+        ("원두", Pos::NNG), ("가", Pos::VV), ("는", Pos::ETM), ("분쇄기", Pos::NNG),
+    ]);
+    analyzer.add_user_word("가", Pos::VV, None);
+    assert_analysis(&analyzer, "칼 가는 숫돌", &[
+        ("칼", Pos::NNG), ("가", Pos::VV), ("는", Pos::ETM), ("숫돌", Pos::NNG),
+    ]);
 }

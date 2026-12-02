@@ -3,7 +3,7 @@
 **Browser-native Korean morphological analyzer.** No server required.
 
 - **1.51MB model** bundled in npm package (no CDN needed)
-- **473KB WASM** engine (202KB gzipped) -- runs in any modern browser
+- **514KB WASM** engine (218KB gzipped) -- runs in any modern browser
 - **F1 96.22%** on the 9,000-sentence v15k gold set (ep_norm), **F1 92.42%** on a fixed 2025 spoken-language set
 - **~1ms** inference per sentence
 - **Offline-ready** -- works without network
@@ -216,7 +216,7 @@ await search(db, { term: '먹다' })  // ← matches
 ## FAQ
 
 **What is garu-ko?**
-garu-ko (가루/Garu) is a browser-native Korean morphological analyzer. A 1.51MB model and a 473KB WASM engine run entirely in the browser, so it segments Korean text, tags parts of speech, extracts nouns, and tokenizes with no server and no network.
+garu-ko (가루/Garu) is a browser-native Korean morphological analyzer. A 1.51MB model and a 514KB WASM engine run entirely in the browser, so it segments Korean text, tags parts of speech, extracts nouns, and tokenizes with no server and no network.
 
 **Does it need a server or API?**
 No. It runs 100% client-side via WebAssembly. After the initial load there is no backend call, so it works offline and inside browser extensions, service-worker PWAs, and intranet apps.

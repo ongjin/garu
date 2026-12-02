@@ -211,7 +211,7 @@ def build_content_dict_fst(dict_path: Path) -> tuple[bytes, int]:
     # Curated from training/find_missing_verb_stems.py; excludes RIEUL_DUAL stems,
     # 의존명사/관형사 homographs (차/세/대/두/새/식), and 감기 (cold dominates).
     # NOTE: high-freq single-syllable Sino/native noun homographs (주/사/서/자/적/비)
-    # and contraction-only forms (재→쟀다, 조이→조였다, 뿌리→뿌렸다) are excluded:
+    # and contraction-only forms (재→쟀다, 뿌리→뿌렸다) are excluded:
     # the former regress noun readings, the latter need vowel-contraction
     # reconstruction (a separate gap) so the bare stem does not help.
     HOMOGRAPH_VERB_DUAL = {
@@ -231,6 +231,8 @@ def build_content_dict_fst(dict_path: Path) -> tuple[bytes, int]:
         "우기": ("VV", 1200), # 우기다 (to insist)
         "배우": ("VV", 2500), # 배우다 (to learn)
         "개": ("VV", 1500),   # 개다 (to fold/clear up)
+        "감치": ("VV", 200),  # 감치다 (to hem), also 감치/NNG (detention)
+        "조이": ("VV", 18),   # NIKL 2021 verb count; keep standalone 조이/NNP
     }
 
     # 위키 제목 유입으로 NNP 단독 등재된 일반명사(대역폭·디코더·쿼리·노드 등)에

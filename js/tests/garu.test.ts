@@ -2,6 +2,29 @@ import { describe, it, expect, vi } from 'vitest';
 import { Garu } from '../src/node';
 
 describe('Garu.load (node)', () => {
+  it('recovers joined modifiers with original Unicode offsets and distinct candidates', async () => {
+    const garu = await Garu.load();
+    try {
+      const word = '귀뚫는기구'.normalize('NFD');
+      const result = garu.analyze('🙂 ' + word);
+      if (Array.isArray(result)) throw new Error('expected a single analysis');
+      expect(result.tokens.slice(1).map(t => [t.text, t.pos, t.start, t.end])).toEqual(
+        [['귀', 'NNG'], ['뚫', 'VV'], ['는', 'ETM'], ['기구', 'NNG']]
+          .map(([text, pos]) => [text, pos, 2, 2 + Array.from(word).length]),
+      );
+      for (const input of ['귀뚫는기구', '말굽깎는 칼']) {
+        const candidates = garu.analyze(input, { topN: 10 });
+        if (!Array.isArray(candidates)) throw new Error('expected N-best analyses');
+        const keys = candidates.map(c => JSON.stringify(c.tokens.map(t => [t.text, t.pos, t.start, t.end])));
+        expect(new Set(keys).size).toBe(keys.length);
+      }
+      garu.addUserWord('귀뚫는기구', 'NNP', 100_000);
+      expect(garu.tokenize(word)).toEqual(['귀뚫는기구']);
+    } finally {
+      garu.destroy();
+    }
+  });
+
   it('uses context to distinguish buying from living with the bundled model', async () => {
     const garu = await Garu.load();
     try {
