@@ -239,11 +239,61 @@ fn numerals_with_counters() {
 
 #[test]
 fn shop_after_noun() {
-    use Pos::NNG;
+    use Pos::{EC, EF, MAG, NNG, NP, VV, VX};
     let analyzer = load_analyzer();
     assert_analysis(&analyzer, "옷 가게", &[("옷", NNG), ("가게", NNG)]);
     assert_analysis(&analyzer, "꽃 가게", &[("꽃", NNG), ("가게", NNG)]);
-    assert_analysis(&analyzer, "학교에 가게", &[("학교", NNG), ("에", Pos::JKB), ("가", Pos::VV), ("게", Pos::EC)]);
+    assert_analysis(&analyzer, "학교에 가게", &[("학교", NNG), ("에", Pos::JKB), ("가", VV), ("게", EC)]);
+
+    // 하다·되다 앞의 가게는 가다 + 게. 가게를 하는(운영하는) 문맥은 명사로 둔다.
+    assert_analysis(&analyzer, "빨리 가게 해줘", &[
+        ("빨리", MAG), ("가", VV), ("게", EC), ("하", VX), ("아", EC), ("주", VX), ("어", EF),
+    ]);
+    assert_analysis(&analyzer, "거기 가게 되면", &[("거기", NP), ("가", VV), ("게", EC), ("되", VV), ("면", EC)]);
+    for input in ["옷 가게 해", "시장에서 가게 해"] {
+        let tokens = analyzer.analyze(input).tokens;
+        assert!(tokens.iter().any(|t| t.text == "가게" && t.pos == NNG), "{input}: {tokens:?}");
+    }
+}
+
+#[test]
+fn main_verb_after_noun() {
+    use Pos::{EC, EF, EP, JX, MAG, NNB, NNG, SN, VV, VX};
+    let analyzer = load_analyzer();
+    assert_analysis(&analyzer, "사과 2개 주세요", &[("사과", NNG), ("2", SN), ("개", NNB), ("주", VV), ("세요", EF)]);
+    assert_analysis(&analyzer, "사과 1개만 주세요", &[
+        ("사과", NNG), ("1", SN), ("개", NNB), ("만", JX), ("주", VV), ("세요", EF),
+    ]);
+    assert_analysis(&analyzer, "10개 주시겠어요", &[
+        ("10", SN), ("개", NNB), ("주", VV), ("시", EP), ("겠", EP), ("어요", EF),
+    ]);
+    assert_analysis(&analyzer, "물 좀 줄래", &[("물", NNG), ("좀", MAG), ("주", VV), ("ㄹ래", EF)]);
+
+    // 연결어미 뒤는 보조 용언으로 둔다.
+    assert_analysis(&analyzer, "도와 주세요", &[("돕", VV), ("아", EC), ("주", VX), ("세요", EF)]);
+    assert_analysis(&analyzer, "도와만 주세요", &[("돕", VV), ("아", EC), ("만", JX), ("주", VX), ("세요", EF)]);
+}
+
+#[test]
+fn spoken_homographs_by_context() {
+    use Pos::{EC, EF, JKB, JKG, JKO, MAG, MM, NNB, NNG, NP, VCP, VV, VX};
+    let analyzer = load_analyzer();
+    for object in ["불", "알람", "티비"] {
+        assert_analysis(&analyzer, &format!("{object} 꺼"), &[(object, NNG), ("끄", VV), ("어", EF)]);
+    }
+    assert_analysis(&analyzer, "불을 꺼", &[("불", NNG), ("을", JKO), ("끄", VV), ("어", EF)]);
+    assert_analysis(&analyzer, "아빠 꺼", &[("아빠", NNG), ("꺼", NNB)]);
+    assert_analysis(&analyzer, "이거 내 꺼", &[("이거", NP), ("나", NP), ("의", JKG), ("꺼", NNB)]);
+    assert_analysis(&analyzer, "누구 꺼야", &[("누구", NP), ("꺼", NNB), ("이", VCP), ("야", EF)]);
+
+    assert_analysis(&analyzer, "산책 갈래", &[("산책", NNG), ("가", VV), ("ㄹ래", EF)]);
+    assert_analysis(&analyzer, "세 갈래", &[("세", MM), ("갈래", NNG)]);
+    // ㄹ 받침 어간 + ㄹ래는 NIKL처럼 래/EF로 적는다(만들래, 살래).
+    assert_analysis(&analyzer, "같이 놀래", &[("같이", MAG), ("놀", VV), ("래", EF)]);
+    assert_analysis(&analyzer, "친구랑 놀래", &[("친구", NNG), ("랑", JKB), ("놀", VV), ("래", EF)]);
+
+    assert_analysis(&analyzer, "병원가야돼", &[("병원", NNG), ("가", VV), ("아야", EC), ("되", VV), ("어", EF)]);
+    assert_analysis(&analyzer, "병원가야해", &[("병원", NNG), ("가", VV), ("아야", EC), ("하", VX), ("아", EF)]);
 }
 
 #[test]

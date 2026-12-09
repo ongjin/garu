@@ -3,9 +3,9 @@
 ## 프로젝트 개요
 
 브라우저에서 실행되는 초경량 한국어 형태소 분석기. 코드북 + N-best Viterbi + 어절 캐시 + 후처리 규칙 + 재순위 perceptron + 구어 입력용 탐색 비용 보정으로 동작 (CNN 폐기).
-- **F1 96.256%** (9,000문장 v15k 골드 테스트셋, ep_norm 정규화) / 2025 구어 고정 평가 92.433% / 2025 문어 held-out 86.468% — 0.15.5 기본 설정 실측(2026-12-09), 앞의 둘은 연구 선택에 노출된 고정셋. 0.13.1과의 비교와 약속 어미에 한한 채택 예외는 연구 이력 #85, 이후 변화는 #87·#88·#91·#92 참조
+- **F1 96.270%** (9,000문장 v15k 골드 테스트셋, ep_norm 정규화) / 2025 구어 고정 평가 92.450% / 2025 문어 held-out 86.471% — 2026-12-09 main 기본 설정 실측(0.15.5 이후 미배포), 앞의 둘은 연구 선택에 노출된 고정셋. 0.13.1과의 비교와 약속 어미에 한한 채택 예외는 연구 이력 #85, 이후 변화는 #87·#88·#91·#92·#93 참조
 - **기본 모델 1,513,358 B** (brotli q=11, 0.15.5). npm 패키지에 포함해 오프라인에서 실행한다. 재순위 Section14, 문맥 POS 교정 Section16·17, 구어 탐색 비용 Section18, 사다·살다 문맥 분류 Section19를 포함한다.
-- **WASM** — raw 523,884 B / `gzip -9` 222,805 B (opt-level=3 + wasm-opt -O3 + brotli decoder, 0.15.5). 실행 비용 비교는 연구 이력 #70·#78·#79·#85·#86·#87·#88·#90·#91 참조.
+- **WASM** — raw 533,012 B / `gzip -9` 226,906 B (opt-level=3 + wasm-opt -O3 + brotli decoder, 2026-12-09 main). 실행 비용 비교는 연구 이력 #70·#78·#79·#85·#86·#87·#88·#90·#91·#93 참조.
 - 현대 한글의 결합 자모는 분석과 사용자 사전 조회 전에 음절로 조합하며 토큰 위치는 원문 코드포인트 기준이다. 영숫자 모델 번호와 C++·C#·F# 표기는 검색어로 보존한다. 기본 분석은 약속 어미와 보조사 요를 분리한다. 0.13.1 방식은 `Garu.load({ promiseEndings: 'legacy' })`로 선택한다(연구 이력 #85). 약속형 잔여 오류, 사다·살다 Q8 분류기와 거래요 대조 결과는 [검수 기록](docs/wiki/promise-residuals.md)에 있다.
 - 기본 분석기는 명사와 관형형 사이 공백이 빠진 도구·사람 묘사도 문맥에서 분해한다. 뒤 명사까지 붙은 미등록 어절의 복원 조건, 말뭉치 대조, 비용은 [명사·관형형 분석](docs/wiki/joined-adnominals.md)에 있다.
 - **선택형 무공백 처리** — `garu-ko/text`의 `restoreSpacing`·`splitUnspaced`, `garu-ko/sentences`의 인용문 보존·Q4 문맥 검증. `splitSentences(text)`는 분석기 없이 실행하는 빠른 기본 호출이며, `(text, garu)`는 기존 형태소 검증 경로다. 줄바꿈은 항상 문장 경계다. 기본 분석 경로에는 자동 적용하지 않음. 속도·정확도 범위는 연구 이력 #71·#73·#74·#83 참조.
@@ -60,7 +60,7 @@ Primary constraints:
            → 재순위 perceptron (Section 14 ver=3 어절 경계 feature, 저장된 확신 마진(현행 0)을 넘고 어절 첫 파생 접미사를 늘리지 않을 때만 교체)
            → 학습 문맥 조건에 따른 최종 POS 교정 (Section16 캐시 일치 → Section17 최종 출력열 일치, 형태·경계 유지)
            → 표준 분석의 1위 후보에서 사다·살다 어간을 문맥으로 선택 (Section19)
-           → 출력 규칙 (문법상 불가능한 열과 래티스에 없는 어휘 분석 교정, 재순위 입력에는 미적용)
+           → 출력 규칙 (문법상 불가능한 열, 래티스에 없는 어휘 분석, 문맥 단서가 분명한 구어 동형어 교정. 재순위 입력에는 미적용)
            → 출력
 ```
 
@@ -145,7 +145,7 @@ Do not restart from approaches already shown to be poor fits unless the goal is 
 
 - Section 14 ver 1·2 features ignored spaces, so weights learned from joined words (`활성화`) flipped a correct Viterbi rank 1 across a space (`활성 화학제` → `화/XSN 학제/NNG`, issue #9). Swaps that add eojeol-initial XSN/XSV/XSA are vetoed (#87). Ver=3 adds eojeol-boundary features (`sb:`/`spw:`/`sw:`) retrained on current candidates (#88): held-out pooled +0.028pp, model +84KB, and about half the gain is the retrain itself. Count the training target on the public output form (joined promise EF split into EF + 요/JX), or the reranker learns to avoid `ㄹ게요/EF`. Re-mining Section 17 afterwards gave no gain, so the old rules stay.
 
-- New corrections for issues #13·#14 (#91) run as output rules after Section 19; applying one to reranker candidates moved the reranker's choice elsewhere. The reranker target splits polite `X/EF + 요/JX` while candidate postprocessing joins valid pairs, so the candidates keeping a separate 요 are mistagged (`네/EF 요/EC`, `군/NNG 요/JX`) and win. The output rule restores the joined form (2025 SX −4 sentences under its split convention); Retraining Section 14 on the public form (#92) gained only +0.01pp dev and, like a plain retrain on fresh candidates, flipped `옷 가게` to a verb; joining 요 on both sides tied `어/EF 요/JX` with `어요/EF`. Keep the output rule.
+- Issue #13·#14 fixes (#91–#93). Impossible sequences and context homographs (꺼, 갈래, 놀래, 가게, joined 가야, 줄래) are output rules after Section 19; in candidates, #91's `이/XSN` fix moved the reranker's choice. The reranker target splits polite `X/EF + 요/JX` while candidate postprocessing joins valid pairs, so mistagged split candidates win; keep `fix_polite_yo`, which rejoins them. Retraining on the public form (#92) gained only +0.01pp dev and moved unrelated choices (`옷 가게`). `fix_vx_main` (eojeol-initial VX after a nominal, particle or adverb → VV) stays in the candidate chain, which beat output placement on 14 vs 7 sentences. A search cost on bare verb stems hurt all sets: the lattice uses them for absorbed endings.
 
 Strong historical wins:
 

@@ -235,6 +235,66 @@ fn absorbed_connective(stem: &str) -> Option<&'static str> {
     }
 }
 
+fn is_symbol(pos: Pos) -> bool {
+    matches!(pos, Pos::SF | Pos::SP | Pos::SS | Pos::SE | Pos::SO | Pos::SW)
+}
+
+/// Index of the last non-symbol token before `end`.
+fn last_word(tokens: &[Token], end: usize) -> Option<usize> {
+    tokens[..end].iter().rposition(|t| !is_symbol(t.pos))
+}
+
+/// One eojeol of a selected analysis: its token range and the indices of its
+/// non-symbol tokens. Tokens of one eojeol share `start`.
+struct Eojeol {
+    range: std::ops::Range<usize>,
+    core: Vec<usize>,
+}
+
+fn eojeols(tokens: &[Token]) -> Vec<Eojeol> {
+    let mut out = Vec::new();
+    let mut begin = 0;
+    while begin < tokens.len() {
+        let start = tokens[begin].start;
+        let end = tokens[begin..].iter().position(|t| t.start != start).map_or(tokens.len(), |n| begin + n);
+        let core = (begin..end).filter(|&i| !is_symbol(tokens[i].pos)).collect();
+        out.push(Eojeol { range: begin..end, core });
+        begin = end;
+    }
+    out
+}
+
+/// Sentence-final punctuation follows the eojeol's words, or no word follows it.
+fn ends_sentence(tokens: &[Token], eojeol: &Eojeol) -> bool {
+    let after_core = eojeol.core.last().map_or(eojeol.range.start, |&i| i + 1);
+    tokens[after_core..eojeol.range.end].iter().any(|t| t.pos == Pos::SF)
+        || tokens[eojeol.range.end..].iter().all(|t| is_symbol(t.pos))
+}
+
+/// The last word of the previous eojeol, if any.
+fn prev_word<'a>(tokens: &'a [Token], eojeols: &[Eojeol], k: usize) -> Option<&'a Token> {
+    let prev = eojeols.get(k.checked_sub(1)?)?;
+    prev.core.last().map(|&i| &tokens[i])
+}
+
+/// Replace `tokens[range]` by `parts`, all with the span of the first replaced token.
+fn replace_tokens(tokens: &mut Vec<Token>, range: std::ops::Range<usize>, parts: &[(&str, Pos)]) {
+    let (start, end) = (tokens[range.start].start, tokens[range.start].end);
+    tokens.drain(range.clone());
+    for (n, &(text, pos)) in parts.iter().enumerate() {
+        tokens.insert(range.start + n, Token { text: text.to_string(), pos, start, end, score: None });
+    }
+}
+
+/// Nouns that NIKL 2021 attests as objects of 끄다 (불 50, 전원 4, 시동 3, TV·엔진·컴퓨터
+/// 2, the rest once; 티비 is the TV spelling). None of them precedes the bound
+/// noun 꺼·거·것 there.
+const OFF_OBJECTS: &[&str] = &[
+    "불", "불씨", "전원", "시동", "엔진", "알람", "화면", "마이크", "담배", "신경",
+    "컴퓨터", "PC", "TV", "티비", "테레비", "텔레비전", "핸드폰", "전화기", "에어컨",
+    "냉방", "자판기",
+];
+
 /// Compose a Hangul syllable from (chosung, jungsung, jongseong) indices.
 fn compose_hangul(cho: u32, jung: u32, jong: u32) -> Option<char> {
     if cho >= 19 || jung >= 21 || jong >= 28 { return None; }
@@ -3347,6 +3407,43 @@ impl CodebookAnalyzer {
         }
     }
 
+    /// An eojeol-initial auxiliary verb after a noun, a case particle or an adverb
+    /// is the main verb: 사과 2개 주세요 = … + 주/VV + 세요. The auxiliary needs a
+    /// connective before it (도와 주세요), but the codebook stores surfaces such as
+    /// 주세요·줘 with their usual VX. In this environment NIKL 2021 has VX in 0.23%
+    /// (주 2,278:17, 보 7,399:16, 하 29,332:72). A particle such as 만 decides by
+    /// what it follows: a noun keeps the main verb (1개만 주세요; 주 136:4, 보 480:0,
+    /// 하 2,382:11), a connective or 기 the auxiliary (도와만 주세요, 같긴 하다).
+    /// Final endings keep the auxiliary (-나 보다). So does a suffix: the selection
+    /// splits 남자여 가지고 as 남자 + 여/XSN before the auxiliary 가지.
+    fn fix_vx_main(tokens: &mut [Token]) {
+        const STEMS: &[&str] = &[
+            "주", "보", "하", "가", "오", "내", "가지", "갖", "나", "나가", "두", "놓",
+            "드리", "버리", "달", "치", "대",
+        ];
+        for i in 1..tokens.len() {
+            if tokens[i].pos != Pos::VX || tokens[i].start == tokens[i - 1].start {
+                continue;
+            }
+            if !STEMS.contains(&tokens[i].text.as_str()) {
+                continue;
+            }
+            let Some(p) = last_word(tokens, i) else { continue; };
+            let prev = &tokens[p];
+            let main = match prev.pos {
+                Pos::NNG | Pos::NNP | Pos::NNB | Pos::NR | Pos::NP | Pos::JKS | Pos::JKO
+                | Pos::JKB | Pos::MAG | Pos::SN | Pos::IC | Pos::MM | Pos::SL | Pos::SH => true,
+                Pos::JX => last_word(tokens, p).is_some_and(|h| tokens[h].start == prev.start
+                    && matches!(tokens[h].pos, Pos::NNG | Pos::NNP | Pos::NNB | Pos::NR | Pos::NP
+                        | Pos::SN | Pos::SL | Pos::SH | Pos::XSN | Pos::JKB | Pos::MAG)),
+                _ => false,
+            };
+            if main {
+                tokens[i].pos = Pos::VV;
+            }
+        }
+    }
+
     /// Fix NNG → NNB for common dependency nouns after ETM.
     fn fix_nnb(tokens: &mut [Token]) {
         // Conservative list: only clearly NNB items after ETM
@@ -4025,6 +4122,13 @@ impl CodebookAnalyzer {
         Self::fix_final_iya(tokens);
         Self::fix_noun_yeot(tokens);
         Self::fix_eonje_copula(tokens);
+        Self::fix_off_verb(tokens);
+        Self::fix_owner_kkeo(tokens);
+        Self::fix_go_rae(tokens);
+        Self::fix_play_rae(tokens);
+        Self::fix_go_causative(tokens);
+        Self::fix_joined_gaya(tokens);
+        Self::fix_give_verb(tokens);
         Self::fix_bare_stem(tokens);
         Self::fix_polite_yo(tokens);
     }
@@ -4061,6 +4165,215 @@ impl CodebookAnalyzer {
             tokens[i].pos = Pos::EF;
             tokens.remove(i + 1);
             i += 1;
+        }
+    }
+
+    /// 꺼 after the object of 끄다 is the verb, not the bound noun 꺼(것):
+    /// 불 꺼 = 불 + 끄/VV + 어/EF. A bound noun needs a modifier. A noun with 을/를
+    /// cannot be one, and a bare noun can (아빠 꺼), so bare nouns count only from
+    /// `OFF_OBJECTS`. NIKL 2021 has the verb after 을/를 in all 4 cases.
+    fn fix_off_verb(tokens: &mut Vec<Token>) {
+        if !tokens.iter().any(|t| t.text == "꺼" && t.pos == Pos::NNB) {
+            return;
+        }
+        let eojeols = eojeols(tokens);
+        for k in (1..eojeols.len()).rev() {
+            let [i] = eojeols[k].core[..] else { continue; };
+            if tokens[i].text != "꺼" || tokens[i].pos != Pos::NNB {
+                continue;
+            }
+            let prev = &eojeols[k - 1].core;
+            let Some(&last) = prev.last() else { continue; };
+            let bare_object = prev.len() == 1
+                && matches!(tokens[last].pos, Pos::NNG | Pos::NNP | Pos::SL)
+                && OFF_OBJECTS.contains(&tokens[last].text.as_str());
+            if tokens[last].pos != Pos::JKO && !bare_object {
+                continue;
+            }
+            let ending = if ends_sentence(tokens, &eojeols[k]) { Pos::EF } else { Pos::EC };
+            replace_tokens(tokens, i..i + 1, &[("끄", Pos::VV), ("어", ending)]);
+        }
+    }
+
+    /// The reverse: sentence-final 꺼야 after a bare noun that 끄다 does not take is
+    /// the bound noun and the copula: 엄마 꺼야 = 엄마 + 꺼/NNB + 이/VCP + 야/EF
+    /// (NIKL 2021: 중소기업 꺼야). The verb reading 꺼야 needs 하다/되다 after it.
+    fn fix_owner_kkeo(tokens: &mut Vec<Token>) {
+        if !tokens.iter().any(|t| t.text == "어야" && t.pos == Pos::EC) {
+            return;
+        }
+        let eojeols = eojeols(tokens);
+        for k in (1..eojeols.len()).rev() {
+            let [i, j] = eojeols[k].core[..] else { continue; };
+            let verb = tokens[i].text == "끄" && tokens[i].pos == Pos::VV
+                && tokens[j].text == "어야" && tokens[j].pos == Pos::EC;
+            if !verb || !ends_sentence(tokens, &eojeols[k]) {
+                continue;
+            }
+            let [p] = eojeols[k - 1].core[..] else { continue; };
+            let owner = matches!(tokens[p].pos, Pos::NNG | Pos::NNP | Pos::NP)
+                && !OFF_OBJECTS.contains(&tokens[p].text.as_str());
+            if !owner {
+                continue;
+            }
+            replace_tokens(tokens, i..j + 1, &[("꺼", Pos::NNB), ("이", Pos::VCP), ("야", Pos::EF)]);
+        }
+    }
+
+    /// Sentence-final 갈래 is 가다 + ㄹ래 unless a numeral or determiner counts the
+    /// noun (세 갈래, 여러 갈래). NIKL 2021 tags 갈래 as 가/VV + ㄹ래/EF in 4 of 5
+    /// eojeols and as the noun after 두. A quoted 갈래 is left alone: news quotes
+    /// it as a title (타이틀곡 ‘갈래!’).
+    fn fix_go_rae(tokens: &mut Vec<Token>) {
+        if !tokens.iter().any(|t| t.text == "갈래" && t.pos == Pos::NNG) {
+            return;
+        }
+        let eojeols = eojeols(tokens);
+        for k in (0..eojeols.len()).rev() {
+            let [i] = eojeols[k].core[..] else { continue; };
+            if tokens[i].text != "갈래" || tokens[i].pos != Pos::NNG || !ends_sentence(tokens, &eojeols[k]) {
+                continue;
+            }
+            if tokens[eojeols[k].range.start..i].iter().any(|t| t.pos == Pos::SS) {
+                continue;
+            }
+            let counted = prev_word(tokens, &eojeols, k)
+                .is_some_and(|t| matches!(t.pos, Pos::MM | Pos::NR | Pos::SN | Pos::ETM | Pos::JKG));
+            if counted {
+                continue;
+            }
+            replace_tokens(tokens, i..i + 1, &[("가", Pos::VV), ("ㄹ래", Pos::EF)]);
+        }
+    }
+
+    /// 놀래 after a partner or a place of play is 놀다 + ㄹ래, written 놀/VV + 래/EF
+    /// like NIKL's other ㄹ stems (말래 15, 달래 7, 살래 1). The selection keeps
+    /// 놀래다 with no ending there (같이 놀래) or with 어요 (같이 놀래요). The
+    /// startle reading follows degree adverbs and causes (깜짝 놀래, 소리에 놀래).
+    fn fix_play_rae(tokens: &mut Vec<Token>) {
+        const CUES: &[(&str, Pos)] = &[
+            ("같이", Pos::MAG), ("함께", Pos::MAG), ("랑", Pos::JKB), ("이랑", Pos::JKB),
+            ("하고", Pos::JKB), ("와", Pos::JKB), ("과", Pos::JKB), ("에서", Pos::JKB),
+            ("고", Pos::EC),
+        ];
+        if !tokens.iter().any(|t| t.text == "놀래" && t.pos == Pos::VV) {
+            return;
+        }
+        let eojeols = eojeols(tokens);
+        for k in (1..eojeols.len()).rev() {
+            let core = &eojeols[k].core;
+            let Some(&i) = core.first() else { continue; };
+            if tokens[i].text != "놀래" || tokens[i].pos != Pos::VV || !ends_sentence(tokens, &eojeols[k]) {
+                continue;
+            }
+            let (ending, len) = match core[1..] {
+                [] => ("래", 1),
+                [j] if tokens[j].text == "어요" && tokens[j].pos == Pos::EF => ("래요", 2),
+                _ => continue,
+            };
+            let cue = prev_word(tokens, &eojeols, k)
+                .is_some_and(|t| CUES.iter().any(|&(text, pos)| t.text == text && t.pos == pos));
+            if !cue {
+                continue;
+            }
+            replace_tokens(tokens, i..i + len, &[("놀", Pos::VV), (ending, Pos::EF)]);
+        }
+    }
+
+    /// 가게 before 하다 or 되다 is 가다 + 게: 빨리 가게 해줘, 거기 가게 되면. NIKL 2021
+    /// has the verb in 57 of 58 such pairs (하다 9 of 10, 되다 48 of 48); the
+    /// exception follows a connective (바쁘니까 가게 하니까). The store stays after its
+    /// modifiers (작은 가게, 그 가게). Before 하다, running a store is also likely
+    /// (옷 가게 해, 시장에서 가게 해, 아직 가게 해?), so the verb needs a cue of going
+    /// or of letting someone go: a following 주다 (가게 해줘), a destination, a
+    /// subject or object, a connective, or a manner or negation adverb.
+    fn fix_go_causative(tokens: &mut Vec<Token>) {
+        const GO_ADVERBS: &[&str] = &["빨리", "얼른", "어서", "일찍", "먼저", "멀리", "못", "안"];
+        const DESTINATIONS: &[&str] = &["에", "로", "으로", "한테", "에게"];
+        if !tokens.iter().any(|t| t.text == "가게" && t.pos == Pos::NNG) {
+            return;
+        }
+        let eojeols = eojeols(tokens);
+        for k in (0..eojeols.len().saturating_sub(1)).rev() {
+            let [i] = eojeols[k].core[..] else { continue; };
+            let Some(&j) = eojeols[k + 1].core.first() else { continue; };
+            if tokens[i].text != "가게" || tokens[i].pos != Pos::NNG
+                || !matches!(tokens[j].pos, Pos::VV | Pos::VX | Pos::XSV)
+            {
+                continue;
+            }
+            let prev = prev_word(tokens, &eojeols, k);
+            let modified = prev.is_some_and(|t| matches!(t.pos, Pos::MM | Pos::ETM | Pos::JKG));
+            let benefactive = tokens[j + 1..].iter().find(|t| !is_symbol(t.pos) && !matches!(t.pos, Pos::EC | Pos::EP))
+                .is_some_and(|t| t.text == "주" && t.pos == Pos::VX);
+            let go_cue = prev.is_some_and(|t| match t.pos {
+                Pos::JKO | Pos::JKS | Pos::EC => true,
+                Pos::JKB => DESTINATIONS.contains(&t.text.as_str()),
+                Pos::MAG => GO_ADVERBS.contains(&t.text.as_str()),
+                _ => false,
+            });
+            let aux = match tokens[j].text.as_str() {
+                "하" if !modified && (benefactive || go_cue) => Pos::VX,
+                "되" if !modified => Pos::VV,
+                _ => continue,
+            };
+            tokens[j].pos = aux;
+            replace_tokens(tokens, i..i + 1, &[("가", Pos::VV), ("게", Pos::EC)]);
+        }
+    }
+
+    /// 가야 joined to the previous word before 되다/하다 is 가다 + 아야:
+    /// 병원가야돼 = 병원 + 가/VV + 아야/EC + 되/VV + 어/EF. The selection reads the
+    /// name 가야(伽倻) or 가/JKS + 야하다 there. NIKL 2021 has neither inside one
+    /// eojeol with 되다/하다: 가야/NNP is never followed by them, and 야하다 always
+    /// starts its eojeol.
+    fn fix_joined_gaya(tokens: &mut Vec<Token>) {
+        let mut i = 0;
+        while i + 1 < tokens.len() {
+            let (a, b) = (&tokens[i], &tokens[i + 1]);
+            let same = a.start == b.start;
+            let name = same && a.text == "가야" && a.pos == Pos::NNP
+                && matches!(b.text.as_str(), "되" | "하") && matches!(b.pos, Pos::VV | Pos::VX | Pos::XSV);
+            let lewd = same && i > 0 && tokens[i - 1].start == a.start
+                && a.text == "가" && a.pos == Pos::JKS && b.text == "야하" && b.pos == Pos::VA;
+            if name {
+                tokens[i + 1].pos = if tokens[i + 1].text == "하" { Pos::VX } else { Pos::VV };
+                replace_tokens(tokens, i..i + 1, &[("가", Pos::VV), ("아야", Pos::EC)]);
+            } else if lewd {
+                replace_tokens(tokens, i..i + 2, &[("가", Pos::VV), ("아야", Pos::EC), ("하", Pos::VX)]);
+            }
+            i += 1;
+        }
+    }
+
+    /// Two misreadings of 주다 before its ending: 줄다(shrink) + 래 for 줄래(요) and
+    /// the noun 주시(注視) before a pre-final ending (10개 주시겠어요). NIKL 2021
+    /// has neither: its 줄래 is 주/VX + ㄹ래/EF, and 주시/NNG is always followed by
+    /// 하다, while 주시겠- is 주 + 시/EP + 겠/EP. After a connective 아/어 the verb
+    /// is auxiliary (끓여 줄래).
+    fn fix_give_verb(tokens: &mut Vec<Token>) {
+        let mut i = 0;
+        while i + 1 < tokens.len() {
+            let (stem, next) = (&tokens[i], &tokens[i + 1]);
+            let same = stem.start == next.start;
+            let shrink = same && stem.text == "줄" && stem.pos == Pos::VV
+                && matches!(next.text.as_str(), "래" | "래요") && next.pos == Pos::EF;
+            let gaze = same && stem.text == "주시" && stem.pos == Pos::NNG && next.pos == Pos::EP;
+            if !shrink && !gaze {
+                i += 1;
+                continue;
+            }
+            let after_connective = tokens[..i].iter().rev().find(|t| !is_symbol(t.pos))
+                .is_some_and(|t| t.pos == Pos::EC && matches!(t.text.as_str(), "어" | "아" | "여" | "다"));
+            let verb = if after_connective { Pos::VX } else { Pos::VV };
+            let parts: &[(&str, Pos)] = match (gaze, next.text.as_str()) {
+                (true, _) => &[("주", verb), ("시", Pos::EP)],
+                (false, "래요") => &[("주", verb), ("ㄹ래", Pos::EF), ("요", Pos::JX)],
+                _ => &[("주", verb), ("ㄹ래", Pos::EF)],
+            };
+            let replaced = if gaze { 1 } else { 2 };
+            replace_tokens(tokens, i..i + replaced, parts);
+            i += parts.len();
         }
     }
 
@@ -5383,6 +5696,7 @@ impl CodebookAnalyzer {
 
         // Post-process
         Self::fix_vx(&mut tokens);
+        Self::fix_vx_main(&mut tokens);
         Self::fix_jc_jkb(&mut tokens);
         Self::fix_nnb(&mut tokens);
         Self::fix_xsn_xpn(&mut tokens);
@@ -5473,6 +5787,7 @@ impl CodebookAnalyzer {
         }).collect();
 
         Self::fix_vx(&mut tokens);
+        Self::fix_vx_main(&mut tokens);
         Self::fix_jc_jkb(&mut tokens);
         Self::fix_nnb(&mut tokens);
         Self::fix_xsn_xpn(&mut tokens);

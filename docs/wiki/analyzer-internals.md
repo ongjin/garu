@@ -68,7 +68,7 @@ build_lattice(text)          # 아크 생성 (사전 + 코드북 + 재구성 전
 - `어→아` 모음조화 — **canonical `어`를 양성어간 뒤에서 `아`로 realize하는 일반 메커니즘**. ㅂ불규칙은 `is_pieup_irregular_keeps_eo`로 가드(표면형 검사: 정규 `잡아`⊃`잡`, 불규칙 `아름다워`⊅`아름답`). 곱/돕만 예외.
 - EP 뒤 `아→어` 역정규화, `merge_ec_ef_vowel`, `fix_xsv_xsa`
 
-**(2) `fix_*` 체인** — ⚠️ **`analyze()`(29개)와 `analyze_topn()`(39개)가 다르다.** analyze_topn에만 있는 것: `fix_oneora, fix_haeyo_endings, fix_yo_jx_merge, fix_extra_endings, fix_mag_copula_ya, fix_myeoch_si_ya, fix_sn_counter_copula, fix_han_standalone_mm, fix_lge_endings, fix_iri_mag`. **새 fix_ 규칙 추가 시 두 곳 다 등록**할지 판단할 것 (issue #4 `fix_deusi_honorific`, `fix_geuraeseo_maj`, `fix_si_dependent_noun`, `fix_quote_jkq`, `fix_it_copula`와 2026-07 룰 4종 `fix_geureon_mm`/`fix_seyo_merge`/`fix_jeoneun_np`/`fix_present_copula`는 양쪽 등록). **주의: model.rs Analyzer는 `analyze_topn`만 쓴다 — analyze에만 등록하면 실 파이프라인에서 무발동**(fix_it_copula 최초 누락 사례).
+**(2) `fix_*` 체인** — ⚠️ **`analyze()`(30개)와 `analyze_topn()`(40개)가 다르다.** analyze_topn에만 있는 것: `fix_oneora, fix_haeyo_endings, fix_yo_jx_merge, fix_extra_endings, fix_mag_copula_ya, fix_myeoch_si_ya, fix_sn_counter_copula, fix_han_standalone_mm, fix_lge_endings, fix_iri_mag`. **새 fix_ 규칙 추가 시 두 곳 다 등록**할지 판단할 것 (issue #4 `fix_deusi_honorific`, `fix_geuraeseo_maj`, `fix_si_dependent_noun`, `fix_quote_jkq`, `fix_it_copula`와 2026-07 룰 4종 `fix_geureon_mm`/`fix_seyo_merge`/`fix_jeoneun_np`/`fix_present_copula`, 체언 뒤 어절 첫 VX를 VV로 바꾸는 `fix_vx_main`은 양쪽 등록). 체인 규칙은 재순위 feature 입력도 바꾼다. `fix_vx_main`은 이 효과로 체언 뒤 VX 후보가 덜 불리해져 출력 규칙으로 둘 때보다 고정셋에서 나았다(research-history #93). **주의: model.rs Analyzer는 `analyze_topn`만 쓴다 — analyze에만 등록하면 실 파이프라인에서 무발동**(fix_it_copula 최초 누락 사례).
 
 ⚠️ **POS 보정의 일부는 codebook이 아니라 `model.rs`의 R1~R6 override에 있다** (codebook fix_* 이후 실행되므로 codebook에서 고쳐도 덮인다). 시간명사 오늘/어제/지금(조사앞 NNG·그 외 MAG)은 **R1**, 내일→NNG는 R2, 뭐/저기→NP는 R3/R4, NNP→NNG 힌트는 R6. 시간명사·지시대명사 POS는 여기와 그 뒤의 Section 16 적용 여부를 함께 확인한다.
 
@@ -84,7 +84,7 @@ build_lattice(text)          # 아크 생성 (사전 + 코드북 + 재구성 전
 
 **사다·살다 어간 선택 (Section 19)**. 단일 결과의 문맥 교정과 약속 어미 분리를 마친 뒤, 대상 어절과 사용자 사전을 확인한다. 확률이 0.8 이상인 반대 어간이 전체 문장의 상위 10개 후보에 있는지 확인하고, 필요하면 이웃 한 어절씩을 포함한 입력에서 후보를 다시 찾는다. 형태·품사열의 나머지가 같은 경우에만 첫 동사 어간을 교체한다. `legacy`에서는 이 단계를 건너뛴다.
 
-**출력 규칙 (`apply_output_rules`)**. Section 19 다음, 표시용 자모 정규화 전에 실행한다. `analyze`의 선택 결과와 `analyze_topn`의 각 후보에 적용하고 재순위 입력(`analyze_topn_for_rerank`)에는 넣지 않는다. Section 14 가중치는 이 규칙 없이 학습됐고, 같은 교정을 후보 단계에 넣으면 재순위 선택이 다른 후보로 옮겨 간다. 대상은 문법상 나올 수 없는 열과 래티스에 경로가 없는 어휘 분석이다. 근거 빈도는 각 함수 주석에 있다.
+**출력 규칙 (`apply_output_rules`)**. Section 19 다음, 표시용 자모 정규화 전에 실행한다. `analyze`의 선택 결과와 `analyze_topn`의 각 후보에 적용하고 재순위 입력(`analyze_topn_for_rerank`)에는 넣지 않는다. Section 14 가중치는 이 규칙 없이 학습됐고, 같은 교정을 후보 단계에 넣으면 재순위 선택이 다른 후보로 옮겨 간다. 대상은 문법상 나올 수 없는 열, 래티스에 경로가 없는 어휘 분석, 문맥 단서가 분명한 구어 동형어다. 근거 빈도는 각 함수 주석에 있다.
 
 - `fix_joined_hour`: 붙여 쓴 고유어 수 + `시야`(`두시야`)를 `두/MM 시/NNB 이/VCP 야/EF`로 바꾼다. 래티스에 `시/NNB` 아크가 없다.
 - `fix_name_suffix_i`: 체언 + `이/JKS` + 격조사(`민영이한테`)의 `이`를 XSN으로 바꾼다. 주격조사 뒤에는 격조사가 올 수 없다.
@@ -92,6 +92,10 @@ build_lattice(text)          # 아크 생성 (사전 + 코드북 + 재구성 전
 - `fix_eonje_copula`: 계사 앞 `언제/MAG`를 NP로 바꾼다.
 - `fix_bare_stem`: 문장부호 앞에 어미 없이 남은 어간(`기억나?`)에 어간 모음이 흡수한 `아`·`어`를 EF로 복원한다. 부호 없는 제목형 어간은 그대로 둔다.
 - `fix_polite_yo`: `네/EF 요/EC`, `군/NNG 요/JX`, `ㄴ가/EC 요/JX`를 합친 EF로 바꾼다.
+- `fix_off_verb`·`fix_owner_kkeo`: 을/를이나 끄다의 목적어 명사(`OFF_OBJECTS`) 뒤 `꺼/NNB`를 `끄/VV + 어`로, 목록 밖 명사 뒤 문장 끝 `끄/VV 어야/EC`를 `꺼/NNB 이/VCP 야/EF`로 바꾼다(`불 꺼`, `누구 꺼야`).
+- `fix_go_rae`·`fix_play_rae`: 문장 끝 `갈래/NNG`(수사·관형어 뒤와 따옴표 안 제외)와 같이·랑·에서 등 뒤의 `놀래/VV`를 `가/VV ㄹ래/EF`, `놀/VV 래/EF`로 바꾼다.
+- `fix_go_causative`: 되다 앞, 또는 가는 단서가 있는 하다 앞의 `가게/NNG`를 `가/VV 게/EC`로 바꾼다(`빨리 가게 해줘`, `거기 가게 되면`).
+- `fix_joined_gaya`·`fix_give_verb`: 붙여 쓴 `가야돼`·`가야해`, `줄래`, `주시겠어요`의 `가야/NNP`·`야하/VA`·`줄/VV`·`주시/NNG`를 가다·주다로 바꾼다.
 
 ⚠️ **`요` 종결의 표기 충돌**. 재순위 학습 정답(NIKL)은 `네/EF + 요/JX`처럼 나눈다. 후보 후처리 `fix_yo_jx_merge`는 품사가 맞는 쌍을 `네요/EF`로 합치므로, `요`가 따로 남은 후보는 품사가 틀린 것(`네/EF 요/EC`, `군/NNG 요/JX`)뿐이다. 재순위는 합친 어미에 음의 가중치를 배워 Viterbi 1위 `군요/EF`를 이런 후보로 바꾼다. `fix_polite_yo`가 v15k 골드의 합친 표기로 되돌리지만, 나눈 표기를 쓰는 2025 참조에서는 감점이다. 공개 출력 형식을 정답으로 한 Section 14 재학습은 dev +0.01pp에 그치고 `옷 가게`와 수사 뒤 `장`의 선택을 흔들어 채택하지 않았다(research-history #92). 이 출력 규칙을 유지한다.
 
@@ -144,6 +148,7 @@ sample $(pgrep -n analyze_batch) 12 -mayDie -f prof.txt
 
 ## 이력
 
+- 2026-12-09 체인 규칙 `fix_vx_main`과 구어 동형어 출력 규칙 일곱 개를 기록(issue #13·#14 잔여, research-history #93).
 - 2026-12-09 선택 결과에 적용하는 출력 규칙 단계, 감탄사 캐시의 문장부호 제거 재조회, `요` 종결 표기 충돌을 기록(issue #13·#14, research-history #91).
 - 2026-11-27 Section 14를 어절 경계 feature(ver=3)로 다시 학습하고 마진을 0으로 바꿈(research-history #88).
 - 2026-11-27 재순위 교체에 어절 첫 파생 접미사 조건을 추가(issue #9, research-history #87). 앞 단어에 따라 분석이 바뀌는 두 경로를 함정에 기록.
