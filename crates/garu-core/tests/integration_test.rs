@@ -186,6 +186,67 @@ fn joined_adnominal_controls() {
 }
 
 #[test]
+fn joined_bo_auxiliary() {
+    use Pos::{EC, EF, EP, MAG, NNG, NP, VV, VX};
+    let analyzer = load_analyzer();
+    assert_analysis(&analyzer, "불 켜봐", &[("불", NNG), ("켜", VV), ("어", EC), ("보", VX), ("아", EF)]);
+    assert_analysis(&analyzer, "이거 먹어봐", &[("이거", NP), ("먹", VV), ("어", EC), ("보", VX), ("아", EF)]);
+    assert_analysis(&analyzer, "한번 해봐", &[("한번", MAG), ("하", VV), ("아", EC), ("보", VX), ("아", EF)]);
+    assert_analysis(&analyzer, "가봐야겠다", &[
+        ("가", VV), ("아", EC), ("보", VX), ("아야", EC), ("겠", EP), ("다", EF),
+    ]);
+    assert_analysis(&analyzer, "일찍 자볼까", &[("일찍", MAG), ("자", VV), ("아", EC), ("보", VX), ("ㄹ까", Pos::EF)]);
+
+    // 사전의 가짜 어간 오느/VV가 -나 보다를 가로채지 않는다.
+    let result = analyzer.analyze("비가 오나봐");
+    assert!(!result.tokens.iter().any(|t| t.text == "오느"), "{:?}", result.tokens);
+}
+
+#[test]
+fn spoken_final_endings() {
+    use Pos::{EF, EP, IC, JKB, MAG, MM, NNG, NNP, NP, SF, SP, VA, VCP, VV, XSN, XSV};
+    let analyzer = load_analyzer();
+    assert_analysis(&analyzer, "그때 기억나?", &[("그때", NNG), ("기억나", VV), ("아", EF), ("?", SF)]);
+    assert_analysis(&analyzer, "지민이한테 전화해", &[
+        ("지민", NNP), ("이", XSN), ("한테", JKB), ("전화", NNG), ("하", XSV), ("아", EF),
+    ]);
+    assert_analysis(&analyzer, "오늘 무슨 날이야", &[("오늘", MAG), ("무슨", MM), ("날", NNG), ("이", VCP), ("야", EF)]);
+    assert_analysis(&analyzer, "설날 언제였지", &[("설날", NNG), ("언제", NP), ("이", VCP), ("었", EP), ("지", EF)]);
+    assert_analysis(&analyzer, "이거였지", &[("이거", NP), ("이", VCP), ("었", EP), ("지", EF)]);
+    assert_analysis(&analyzer, "어, 기차", &[("어", IC), (",", SP), ("기차", NNG)]);
+    assert_analysis(&analyzer, "음, 사과", &[("음", IC), (",", SP), ("사과", NNG)]);
+
+    // 높임 요 종결은 공개 분석의 합친 어미로 낸다.
+    assert_analysis(&analyzer, "그렇군요", &[("그렇", VA), ("군요", EF)]);
+    assert_analysis(&analyzer, "학생이군요", &[("학생", NNG), ("이", VCP), ("군요", EF)]);
+    assert_analysis(&analyzer, "모르겠네요", &[("모르", VV), ("겠", EP), ("네요", EF)]);
+    assert_analysis(&analyzer, "어떤 종류인가요", &[("어떤", MM), ("종류", NNG), ("이", VCP), ("ㄴ가요", EF)]);
+}
+
+#[test]
+fn numerals_with_counters() {
+    use Pos::{EF, MAG, MM, NNB, NNG, NR, SN, SP, VCP};
+    let analyzer = load_analyzer();
+    for (input, numeral, pos) in [("두시야", "두", MM), ("열두시야", "열두", MM), ("열시야", "열", NR)] {
+        assert_analysis(&analyzer, input, &[(numeral, pos), ("시", NNB), ("이", VCP), ("야", EF)]);
+    }
+    assert_analysis(&analyzer, "두 시야를", &[("두", MM), ("시야", NNG), ("를", Pos::JKO)]);
+    assert_analysis(&analyzer, "지금 몇 도지", &[("지금", MAG), ("몇", NR), ("도", NNB), ("이", VCP), ("지", EF)]);
+    assert_analysis(&analyzer, "2번 저녁, 3번 밤", &[
+        ("2", SN), ("번", NNB), ("저녁", NNG), (",", SP), ("3", SN), ("번", NNB), ("밤", NNG),
+    ]);
+}
+
+#[test]
+fn shop_after_noun() {
+    use Pos::NNG;
+    let analyzer = load_analyzer();
+    assert_analysis(&analyzer, "옷 가게", &[("옷", NNG), ("가게", NNG)]);
+    assert_analysis(&analyzer, "꽃 가게", &[("꽃", NNG), ("가게", NNG)]);
+    assert_analysis(&analyzer, "학교에 가게", &[("학교", NNG), ("에", Pos::JKB), ("가", Pos::VV), ("게", Pos::EC)]);
+}
+
+#[test]
 fn danish_bakery_terms() {
     let analyzer = load_analyzer();
     for pastry in ["페이스트리", "퀸아망"] {

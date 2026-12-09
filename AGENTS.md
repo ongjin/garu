@@ -3,9 +3,9 @@
 ## 프로젝트 개요
 
 브라우저에서 실행되는 초경량 한국어 형태소 분석기. 코드북 + N-best Viterbi + 어절 캐시 + 후처리 규칙 + 재순위 perceptron + 구어 입력용 탐색 비용 보정으로 동작 (CNN 폐기).
-- **F1 96.222%** (9,000문장 v15k 골드 테스트셋, ep_norm 정규화) / 2025 구어 고정 평가 92.416% / 2025 문어 held-out 86.429% — 2026-12-03 기본 설정 실측(0.15.4), 앞의 둘은 연구 선택에 노출된 고정셋. 0.13.1과의 비교와 약속 어미에 한한 채택 예외는 연구 이력 #85, 이후 변화는 #87·#88 참조
-- **기본 모델 1,513,272 B** (brotli q=11, 0.15.4). npm 패키지에 포함해 오프라인에서 실행한다. 재순위 Section14, 문맥 POS 교정 Section16·17, 구어 탐색 비용 Section18, 사다·살다 문맥 분류 Section19를 포함한다.
-- **WASM** — raw 514,132 B / `gzip -9` 218,486 B (opt-level=3 + wasm-opt -O3 + brotli decoder). 실행 비용 비교는 연구 이력 #70·#78·#79·#85·#86·#87·#88·#90 참조.
+- **F1 96.256%** (9,000문장 v15k 골드 테스트셋, ep_norm 정규화) / 2025 구어 고정 평가 92.433% / 2025 문어 held-out 86.468% — 2026-12-09 main 기본 설정 실측(0.15.4 이후 미배포), 앞의 둘은 연구 선택에 노출된 고정셋. 0.13.1과의 비교와 약속 어미에 한한 채택 예외는 연구 이력 #85, 이후 변화는 #87·#88·#91 참조
+- **기본 모델 1,513,358 B** (brotli q=11, 2026-12-09 main). npm 패키지에 포함해 오프라인에서 실행한다. 재순위 Section14, 문맥 POS 교정 Section16·17, 구어 탐색 비용 Section18, 사다·살다 문맥 분류 Section19를 포함한다.
+- **WASM** — raw 523,884 B / `gzip -9` 222,804 B (opt-level=3 + wasm-opt -O3 + brotli decoder, 2026-12-09 main). 실행 비용 비교는 연구 이력 #70·#78·#79·#85·#86·#87·#88·#90·#91 참조.
 - 현대 한글의 결합 자모는 분석과 사용자 사전 조회 전에 음절로 조합하며 토큰 위치는 원문 코드포인트 기준이다. 영숫자 모델 번호와 C++·C#·F# 표기는 검색어로 보존한다. 기본 분석은 약속 어미와 보조사 요를 분리한다. 0.13.1 방식은 `Garu.load({ promiseEndings: 'legacy' })`로 선택한다(연구 이력 #85). 약속형 잔여 오류, 사다·살다 Q8 분류기와 거래요 대조 결과는 [검수 기록](docs/wiki/promise-residuals.md)에 있다.
 - 기본 분석기는 명사와 관형형 사이 공백이 빠진 도구·사람 묘사도 문맥에서 분해한다. 뒤 명사까지 붙은 미등록 어절의 복원 조건, 말뭉치 대조, 비용은 [명사·관형형 분석](docs/wiki/joined-adnominals.md)에 있다.
 - **선택형 무공백 처리** — `garu-ko/text`의 `restoreSpacing`·`splitUnspaced`, `garu-ko/sentences`의 인용문 보존·Q4 문맥 검증. `splitSentences(text)`는 분석기 없이 실행하는 빠른 기본 호출이며, `(text, garu)`는 기존 형태소 검증 경로다. 줄바꿈은 항상 문장 경계다. 기본 분석 경로에는 자동 적용하지 않음. 속도·정확도 범위는 연구 이력 #71·#73·#74·#83 참조.
@@ -60,6 +60,7 @@ Primary constraints:
            → 재순위 perceptron (Section 14 ver=3 어절 경계 feature, 저장된 확신 마진(현행 0)을 넘고 어절 첫 파생 접미사를 늘리지 않을 때만 교체)
            → 학습 문맥 조건에 따른 최종 POS 교정 (Section16 캐시 일치 → Section17 최종 출력열 일치, 형태·경계 유지)
            → 표준 분석의 1위 후보에서 사다·살다 어간을 문맥으로 선택 (Section19)
+           → 출력 규칙 (문법상 불가능한 열과 래티스에 없는 어휘 분석 교정, 재순위 입력에는 미적용)
            → 출력
 ```
 
@@ -143,6 +144,8 @@ Do not restart from approaches already shown to be poor fits unless the goal is 
 - Residual re-diagnosis at 0.12.1 (#82) and its follow-up (#83, applied on main 2026-11-11). The sentence head and verifier ignore spaces; with normal spacing 0.12.1 scored 98.4% boundary F1 on fixed 2025 NX but 56–59% on NIKL online-corpus Instagram paragraphs. `splitSentences` now treats every line break as a boundary. Those Instagram sentence labels are punctuation-driven: train only on positions after terminal punctuation (weight 0 elsewhere) or the head learns not to split unpunctuated news. Trailing-ornament snapping and dropping word-internal boundaries in spaced input fixed most placement errors. Reviewed unpunctuated conversational boundaries remain at 47.8% F1 (`~/workspace/data/korean_text_boundaries/20261111-unpunct-review/`). Garu emitted 그/IC only for the 2021 transcription `그~`; strip tildes from 2021 SX when developing spoken changes (`training/ambiguity/spoken_geu.py` appends the resulting Section 17 rule; re-run it after re-mining Section 17). A local-context EC/EF re-decision is closed. Widening the 그 rule only for router-spoken input (#84) gained +0.135pp 2025 SX but significantly regressed gold 일상/구어 (demonstrative `그 영화…?` caught by low-support next-word-suffix guards); not adopted. Online-corpus document buckets (`sha256(id)[:8] mod 10`) 0–1 are the final test, 2–3 dev, 4–9 train.
 
 - Section 14 ver 1·2 features ignored spaces, so weights learned from joined words (`활성화`) flipped a correct Viterbi rank 1 across a space (`활성 화학제` → `화/XSN 학제/NNG`, issue #9). Swaps that add eojeol-initial XSN/XSV/XSA are vetoed (#87). Ver=3 adds eojeol-boundary features (`sb:`/`spw:`/`sw:`) retrained on current candidates (#88): held-out pooled +0.028pp, model +84KB, and about half the gain is the retrain itself. Count the training target on the public output form (joined promise EF split into EF + 요/JX), or the reranker learns to avoid `ㄹ게요/EF`. Re-mining Section 17 afterwards gave no gain, so the old rules stay.
+
+- New corrections for issues #13·#14 (#91) run as output rules after Section 19; applying one to reranker candidates moved the reranker's choice elsewhere. The reranker target splits polite `X/EF + 요/JX` while candidate postprocessing joins valid pairs, so the candidates keeping a separate 요 are mistagged (`네/EF 요/EC`, `군/NNG 요/JX`) and win. The output rule restores the joined form (2025 SX −4 sentences under its split convention); retraining Section 14 on the public form is the open fix.
 
 Strong historical wins:
 

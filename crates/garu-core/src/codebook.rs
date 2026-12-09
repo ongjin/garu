@@ -215,6 +215,26 @@ pub(crate) fn decompose_hangul(ch: char) -> Option<(u32, u32, u32)> {
     Some((offset / (21 * 28), (offset % (21 * 28)) / 28, offset % 28))
 }
 
+/// The connective 아/어 that a stem's final vowel absorbs without changing the
+/// surface (가+아 → 가, 켜+어 → 켜, 보내+어 → 보내). None when the stem keeps a
+/// coda, changes shape (보+아 → 봐), or is 하다 (하+여 → 해).
+fn absorbed_connective(stem: &str) -> Option<&'static str> {
+    const A: u32 = 0;
+    const AE: u32 = 1;
+    const EO: u32 = 4;
+    const E: u32 = 5;
+    const YEO: u32 = 6;
+    let last = stem.chars().last()?;
+    if matches!(last, '하' | '해') {
+        return None;
+    }
+    match decompose_hangul(last)? {
+        (_, A, 0) => Some("아"),
+        (_, AE | EO | E | YEO, 0) => Some("어"),
+        _ => None,
+    }
+}
+
 /// Compose a Hangul syllable from (chosung, jungsung, jongseong) indices.
 fn compose_hangul(cho: u32, jung: u32, jong: u32) -> Option<char> {
     if cho >= 19 || jung >= 21 || jong >= 28 { return None; }
@@ -3601,9 +3621,9 @@ impl CodebookAnalyzer {
             tokens[last_idx].pos = Pos::EF;
         } else if matches!(form, "어" | "아") && last_idx >= 1 {
             // 어/아 EC at EOS is almost always a sentence-final ending in colloquial
-            // speech (배고파, 졸려, 다 끝났어). Only trigger after a verb-like token.
+            // speech (배고파, 졸려, 다 끝났어, 전화해). Only trigger after a verb-like token.
             let prev_pos = tokens[last_idx - 1].pos;
-            if matches!(prev_pos, Pos::VV | Pos::VA | Pos::VX | Pos::EP) {
+            if matches!(prev_pos, Pos::VV | Pos::VA | Pos::VX | Pos::EP | Pos::XSV | Pos::XSA) {
                 tokens[last_idx].pos = Pos::EF;
             }
         } else if form == "라" && last_idx >= 1 {
@@ -3817,14 +3837,31 @@ impl CodebookAnalyzer {
     /// - `SN + 도예/NNG + 어요/EF` → same (handles 24.7도예요 → … 예요/EF)
     /// - `SN + 도야/NNG` → `SN + 도/NNB + 이/VCP + 야/EF`
     /// - `SN + 도/JX + 이/VCP + …` → upgrade `도/JX` to `도/NNB` (counter)
+    /// - `SN + 도지/VV` (eojeol-final) → `SN + 도/NNB + 이/VCP + 지/EF`
     ///
     /// The 도예 sense (pottery) is much rarer right after a number than the
     /// counter+copula reading, so the rewrite is safe for the SN context.
+    /// The question numeral 몇 counts as SN (몇 도지, 몇 도야). A bare 도지/VV
+    /// lacks the ending 도지다 needs, so it is always the counter + copula.
     fn fix_sn_counter_copula(tokens: &mut Vec<Token>) {
         let mut i = 0;
         while i < tokens.len() {
-            if tokens[i].pos != Pos::SN {
+            let numeral = tokens[i].pos == Pos::SN
+                || (tokens[i].text == "몇" && matches!(tokens[i].pos, Pos::MM | Pos::NR));
+            if !numeral {
                 i += 1;
+                continue;
+            }
+            // 도지/VV (eojeol-final, e.g. 몇 도지?)
+            let bare_doji = i + 1 < tokens.len()
+                && tokens[i + 1].pos == Pos::VV && tokens[i + 1].text == "도지"
+                && tokens.get(i + 2).map_or(true, |t| t.start != tokens[i + 1].start || t.pos == Pos::SF);
+            if bare_doji {
+                let (start, end) = (tokens[i + 1].start, tokens[i + 1].end);
+                let analysis = [("도", Pos::NNB), ("이", Pos::VCP), ("지", Pos::EF)];
+                tokens.splice((i + 1)..=(i + 1),
+                    analysis.map(|(text, pos)| Token { text: text.to_string(), pos, start, end, score: None }));
+                i += 4;
                 continue;
             }
             // 도예/NNG + 요/JX | 어요/EF
@@ -3972,6 +4009,190 @@ impl CodebookAnalyzer {
             if same_eojeol && noun_like {
                 tokens[i].text = "이".to_string();
                 tokens[i].pos = Pos::VCP;
+            }
+        }
+    }
+
+    /// Final corrections of the selected analysis: sequences the grammar rules
+    /// out (요/EC after a final ending, a stem without its ending before ?)
+    /// and lexical readings the lattice lacks (두시야, 언제였지). They run after
+    /// Section 16·17 and never on reranker input: the Section 14 weights were
+    /// trained without them, and changing candidates moved the reranker's
+    /// choice elsewhere.
+    pub(crate) fn apply_output_rules(text: &str, tokens: &mut Vec<Token>) {
+        Self::fix_joined_hour(text, tokens);
+        Self::fix_name_suffix_i(tokens);
+        Self::fix_final_iya(tokens);
+        Self::fix_noun_yeot(tokens);
+        Self::fix_eonje_copula(tokens);
+        Self::fix_bare_stem(tokens);
+        Self::fix_polite_yo(tokens);
+    }
+
+    /// Polite 요 endings that the merge rules missed because the selected
+    /// analysis mistagged a part: 네/EF + 요/EC, 그렇 + 군/NNG + 요/JX and
+    /// 이 + ㄴ가/EC + 요/JX. None of these sequences is grammatical (요/EC after a
+    /// final ending, a noun after a predicate stem, a connective before the final
+    /// 요), so they are restored to the merged ending of the public analysis. A
+    /// subject 이 cannot precede a final ending either: 학생이군요 has the copula.
+    fn fix_polite_yo(tokens: &mut Vec<Token>) {
+        let mut i = 1;
+        while i + 1 < tokens.len() {
+            let (prev, cur, yo) = (&tokens[i - 1], &tokens[i], &tokens[i + 1]);
+            let same_eojeol = prev.start == cur.start && cur.start == yo.start;
+            let is_yo = yo.text == "요" && matches!(yo.pos, Pos::EC | Pos::JX);
+            let subject_i = prev.text == "이" && prev.pos == Pos::JKS;
+            let predicate = subject_i || matches!(prev.pos,
+                Pos::VV | Pos::VA | Pos::VX | Pos::EP | Pos::XSV | Pos::XSA | Pos::VCP);
+            let ending = match (cur.text.as_str(), cur.pos, yo.pos) {
+                ("네", Pos::EF, Pos::EC) => Some("네요"),
+                ("군", Pos::NNG, Pos::JX) => Some("군요"),
+                ("ㄴ가", Pos::EC, Pos::JX) => Some("ㄴ가요"),
+                _ => None,
+            };
+            let Some(ending) = ending.filter(|_| same_eojeol && is_yo && predicate) else {
+                i += 1;
+                continue;
+            };
+            if subject_i {
+                tokens[i - 1].pos = Pos::VCP;
+            }
+            tokens[i].text = ending.to_string();
+            tokens[i].pos = Pos::EF;
+            tokens.remove(i + 1);
+            i += 1;
+        }
+    }
+
+    /// 언제 before the copula is the pronoun: 언제였지 = 언제/NP + 이/VCP + 었/EP + 지.
+    /// NIKL 2021 tags 언제 NP before 이/VCP in all 38 cases; other adverbs do
+    /// take the copula (왜야, 별로야), so the rule is lexical.
+    fn fix_eonje_copula(tokens: &mut [Token]) {
+        for i in 1..tokens.len() {
+            let (prev, cur) = (&tokens[i - 1], &tokens[i]);
+            let before_copula = prev.text == "언제" && prev.pos == Pos::MAG
+                && cur.pos == Pos::VCP && prev.start == cur.start;
+            if before_copula {
+                tokens[i - 1].pos = Pos::NP;
+            }
+        }
+    }
+
+    /// A native numeral joined to 시야 is an hour and the copula:
+    /// 두시야 = 두/MM + 시/NNB + 이/VCP + 야/EF. The lattice has no 시/NNB arc, so
+    /// 두/VV + 시/EP, 열두/MM + 시야/NNG or 세시/NNG win instead. NIKL 2021 writes
+    /// every joined native numeral + 시 as numeral + 시/NNB (네시 10, 다섯시 10,
+    /// 열시 5, 두시 4, 세시 4); the numeral tags follow its spelling.
+    fn fix_joined_hour(text: &str, tokens: &mut Vec<Token>) {
+        const HOURS: &[(&str, Pos)] = &[
+            ("한", Pos::MM), ("두", Pos::MM), ("세", Pos::MM), ("네", Pos::MM),
+            ("다섯", Pos::NR), ("여섯", Pos::NR), ("일곱", Pos::NR), ("여덟", Pos::NR),
+            ("아홉", Pos::NR), ("열", Pos::NR), ("열한", Pos::MM), ("열두", Pos::MM),
+        ];
+        if !text.contains("시야") {
+            return;
+        }
+
+        let chars: Vec<char> = text.chars().collect();
+        let mut output = Vec::with_capacity(tokens.len() + 2);
+        let mut rest = std::mem::take(tokens).into_iter().peekable();
+        while let Some(first) = rest.next() {
+            let (start, end) = (first.start, first.end);
+            let mut eojeol = vec![first];
+            while let Some(token) = rest.next_if(|t| t.start == start) {
+                eojeol.push(token);
+            }
+
+            let core_len = eojeol.iter().rposition(|t| t.pos != Pos::SF).map_or(0, |i| i + 1);
+            let punct: String = eojeol[core_len..].iter().map(|t| t.text.as_str()).collect();
+            let surface: String = chars.get(start..end).unwrap_or_default().iter().collect();
+            let hour = surface.strip_suffix(punct.as_str())
+                .and_then(|core| core.strip_suffix("시야"))
+                .and_then(|num| HOURS.iter().find(|(form, _)| *form == num));
+            let Some(&(num, num_pos)) = hour else {
+                output.extend(eojeol);
+                continue;
+            };
+
+            let analysis = [(num, num_pos), ("시", Pos::NNB), ("이", Pos::VCP), ("야", Pos::EF)];
+            output.extend(analysis.map(|(text, pos)| Token { text: text.to_string(), pos, start, end, score: None }));
+            output.extend(eojeol.drain(core_len..));
+        }
+        *tokens = output;
+    }
+
+    /// A predicate stem cannot end a sentence. When its final vowel absorbed the
+    /// final ending (기억나? = 기억나 + 아 + ?), restore 아/어 as EF. Only before
+    /// sentence-final punctuation: unpunctuated headline gold leaves such stems
+    /// bare or ends them with EC (안끝나, 풀어내).
+    fn fix_bare_stem(tokens: &mut Vec<Token>) {
+        let Some(i) = tokens.iter().rposition(|t| t.pos != Pos::SF) else { return; };
+        let stem = &tokens[i];
+        let ends_with_sf = i + 1 < tokens.len();
+        if !ends_with_sf || !matches!(stem.pos, Pos::VV | Pos::VA | Pos::VX) {
+            return;
+        }
+        let Some(connective) = absorbed_connective(&stem.text) else { return; };
+        let (start, end) = (stem.start, stem.end);
+        tokens.insert(i + 1, Token { text: connective.to_string(), pos: Pos::EF, start, end, score: None });
+    }
+
+    /// 였/EP right after a noun hides the copula: 친구였어 = 친구 + 이/VCP + 었/EP + 어.
+    /// NIKL 2021 writes the copula in every such eojeol (after NNG 2,036, NNB 283,
+    /// NP 97 times); 였/EP follows only predicates (이/VCP, 아니/VCN, 하).
+    fn fix_noun_yeot(tokens: &mut Vec<Token>) {
+        let mut i = 1;
+        while i < tokens.len() {
+            let after_noun = matches!(tokens[i - 1].pos,
+                Pos::NNG | Pos::NNP | Pos::NNB | Pos::NR | Pos::NP | Pos::XSN);
+            let hidden_copula = tokens[i].text == "였" && tokens[i].pos == Pos::EP
+                && after_noun && tokens[i - 1].start == tokens[i].start;
+            if !hidden_copula {
+                i += 1;
+                continue;
+            }
+            let (start, end) = (tokens[i].start, tokens[i].end);
+            tokens[i] = Token { text: "이".to_string(), pos: Pos::VCP, start, end, score: None };
+            tokens.insert(i + 1, Token { text: "었".to_string(), pos: Pos::EP, start, end, score: None });
+            i += 2;
+        }
+    }
+
+    /// Sentence-final 이야/JX after a noun is the copula and a final ending:
+    /// 날이야 = 날 + 이/VCP + 야/EF. In sentence-final eojeols NIKL 2021 has
+    /// 이/VCP + 야/EF 424 times and 이야/JX 6 times.
+    fn fix_final_iya(tokens: &mut Vec<Token>) {
+        let Some(i) = tokens.iter().rposition(|t| t.pos != Pos::SF) else { return; };
+        if i == 0 || tokens[i].text != "이야" || tokens[i].pos != Pos::JX {
+            return;
+        }
+        let after_noun = matches!(tokens[i - 1].pos,
+            Pos::NNG | Pos::NNP | Pos::NNB | Pos::NR | Pos::NP | Pos::XSN | Pos::SN);
+        if !after_noun || tokens[i - 1].start != tokens[i].start {
+            return;
+        }
+        let (start, end) = (tokens[i].start, tokens[i].end);
+        tokens[i] = Token { text: "이".to_string(), pos: Pos::VCP, start, end, score: None };
+        tokens.insert(i + 1, Token { text: "야".to_string(), pos: Pos::EF, start, end, score: None });
+    }
+
+    /// 이/JKS → 이/XSN before a case particle in the same eojeol. A subject
+    /// particle cannot take another case particle, so the 이 after a name is the
+    /// hypocoristic suffix: 민영이한테 = 민영 + 이/XSN + 한테/JKB. NIKL 2021 has no
+    /// 이/JKS + 한테 in one eojeol. 이/JKS + 요/JX (제가요) is a different, attested
+    /// pattern, so the particle must be a case particle.
+    fn fix_name_suffix_i(tokens: &mut [Token]) {
+        for i in 1..tokens.len().saturating_sub(1) {
+            if tokens[i].text != "이" || tokens[i].pos != Pos::JKS {
+                continue;
+            }
+            let (prev, next) = (&tokens[i - 1], &tokens[i + 1]);
+            let same_eojeol = prev.start == tokens[i].start && next.start == tokens[i].start;
+            let after_noun = matches!(prev.pos, Pos::NNP | Pos::NNG);
+            let case_particle = matches!(next.pos,
+                Pos::JKS | Pos::JKC | Pos::JKG | Pos::JKO | Pos::JKB | Pos::JKV | Pos::JKQ | Pos::JC);
+            if same_eojeol && after_noun && case_particle {
+                tokens[i].pos = Pos::XSN;
             }
         }
     }
@@ -4665,28 +4886,43 @@ impl CodebookAnalyzer {
         }
     }
 
-    /// Fix "X/JKS|EC + 보/VV + 아/EF|EC" → "X/VV + 보/VX + 아/EF|EC"
-    /// at eojeol boundaries. Handles 가봐, 나봐, 가봐도, 가봐서 etc.
-    fn fix_bwa_auxiliary(tokens: &mut [Token]) {
-        for i in 0..tokens.len().saturating_sub(2) {
-            let bo_ok = tokens[i + 1].text == "보"
-                && matches!(tokens[i + 1].pos, Pos::VV | Pos::VX);
-            if !bo_ok { continue; }
-
-            let ending_ok = matches!(tokens[i + 2].text.as_str(),
-                "아" | "아도" | "아서" | "아야" | "아요");
-            if !ending_ok { continue; }
-
+    /// Fix eojeol-initial "X/JKS|EC|NNG + 보/VV + 아…" → "X/VV + 아/EC + 보/VX + 아…".
+    /// Handles 가봐, 가봐도, 가봐서 etc. The stem vowel absorbed the connective,
+    /// which is restored. X must open the eojeol: after a stem it is already an
+    /// ending (켜/VV 어/EC 보/VX, 오/VV 나/EF 보/VX). An ending cannot open an
+    /// eojeol, so X/EC + 보/VX is fixed before any ending (자볼까, 자보자) when
+    /// only endings follow: 아/EC 보/VX ㄴ/ETM 단자/NNG is a misread name.
+    fn fix_bwa_auxiliary(tokens: &mut Vec<Token>) {
+        let mut i = 0;
+        while i + 2 < tokens.len() {
+            let opens_eojeol = i == 0 || tokens[i - 1].start != tokens[i].start;
             let same_eojeol = tokens[i].start == tokens[i + 1].start
                 && tokens[i + 1].start == tokens[i + 2].start;
-            if !same_eojeol { continue; }
-
             let fixable = matches!(tokens[i].pos, Pos::JKS | Pos::EC | Pos::NNG)
                 && tokens[i].text.chars().count() == 1;
-            if !fixable { continue; }
+            let bo_ok = tokens[i + 1].text == "보"
+                && matches!(tokens[i + 1].pos, Pos::VV | Pos::VX);
+            let only_endings = || tokens[i + 2..].iter()
+                .take_while(|t| t.start == tokens[i].start)
+                .all(|t| matches!(t.pos, Pos::EP | Pos::EF | Pos::EC | Pos::ETM | Pos::ETN | Pos::SF));
+            let ending_ok = matches!(tokens[i + 2].text.as_str(),
+                "아" | "아도" | "아서" | "아야" | "아요")
+                || (tokens[i].pos == Pos::EC && tokens[i + 1].pos == Pos::VX && only_endings());
+            let connective = absorbed_connective(&tokens[i].text);
+            let Some(connective) = connective.filter(|_| {
+                opens_eojeol && same_eojeol && fixable && bo_ok && ending_ok
+            }) else {
+                i += 1;
+                continue;
+            };
 
             tokens[i].pos = Pos::VV;
             tokens[i + 1].pos = Pos::VX;
+            let (start, end) = (tokens[i].start, tokens[i].end);
+            tokens.insert(i + 1, Token {
+                text: connective.to_string(), pos: Pos::EC, start, end, score: None,
+            });
+            i += 4;
         }
     }
 
@@ -4827,8 +5063,13 @@ impl CodebookAnalyzer {
                 .unwrap_or(char_offset);
             let eojeol_char_start = text[..byte_start].chars().count();
             let eojeol_char_end = eojeol_char_start + eojeol.chars().count();
+            let cached = match self.eojeol_cache.get(eojeol) {
+                Some(morphs) => Some((morphs, eojeol_char_start, eojeol_char_end)),
+                None => self.cached_core(eojeol)
+                    .map(|(morphs, lead, len)| (morphs, eojeol_char_start + lead, eojeol_char_start + lead + len)),
+            };
 
-            if let Some(cached_morphs) = self.eojeol_cache.get(eojeol) {
+            if let Some((cached_morphs, arc_start, arc_end)) = cached {
                 let morphemes: Vec<(String, Pos)> = cached_morphs.iter()
                     .map(|(f, p)| (f.clone(), *p))
                     .collect();
@@ -4846,8 +5087,8 @@ impl CodebookAnalyzer {
                 let cache_cost = if is_last_eojeol && last_is_ec { -0.5 } else { -1.0 };
 
                 arcs.push(LatticeArc {
-                    start: eojeol_char_start,
-                    end: eojeol_char_end,
+                    start: arc_start,
+                    end: arc_end,
                     morphemes,
                     cost: cache_cost,
                 });
@@ -4856,6 +5097,26 @@ impl CodebookAnalyzer {
             char_offset = byte_start + eojeol.len();
         }
 
+    }
+
+    /// Cached interjection of an eojeol whose punctuation is not part of the
+    /// key (`어,` → `어/IC`), with the core's char offset and length in the
+    /// eojeol. Other entries keep the exact key: bare `왔다` or `한다` is cached
+    /// for mid-sentence contexts that differ from `왔다.` or `-게 한다.`.
+    fn cached_core(&self, eojeol: &str) -> Option<(&Vec<(String, Pos)>, usize, usize)> {
+        let is_punct = |c: char| matches!(classify_oov_char(c),
+            Pos::SF | Pos::SP | Pos::SS | Pos::SE | Pos::SO);
+        let after_lead = eojeol.trim_start_matches(is_punct);
+        let core = after_lead.trim_end_matches(is_punct);
+        if core.is_empty() || core.len() == eojeol.len() {
+            return None;
+        }
+        let morphs = self.eojeol_cache.get(core)?;
+        if !matches!(morphs.as_slice(), [(_, Pos::IC)]) {
+            return None;
+        }
+        let lead = eojeol[..eojeol.len() - after_lead.len()].chars().count();
+        Some((morphs, lead, core.chars().count()))
     }
 
     fn arc_feature_list(chars: &[char], arc: &LatticeArc, out: &mut Vec<u32>) {
@@ -6194,5 +6455,145 @@ mod tests {
         assert!(bad(&[("하늘을", &[("하늘", Pos::NNG)], 0, Pos::NNP, &[])]), "조건 없음");
         assert!(bad(&[("하늘을", &[("하늘", Pos::NNG)], 0, Pos::NNP, &[(16, "")])]), "조건 종류");
         assert!(bad(&[SKY, SKY]), "중복 원래 열");
+    }
+
+    fn analysis(tokens: &[Token]) -> Vec<(&str, Pos)> {
+        tokens.iter().map(|t| (t.text.as_str(), t.pos)).collect()
+    }
+
+    fn owned(tokens: &[Token]) -> Vec<(String, Pos)> {
+        tokens.iter().map(|t| (t.text.clone(), t.pos)).collect()
+    }
+
+    #[test]
+    fn absorbed_connective_by_vowel() {
+        assert_eq!(absorbed_connective("가"), Some("아"));
+        assert_eq!(absorbed_connective("켜"), Some("어"));
+        assert_eq!(absorbed_connective("보내"), Some("어"));
+        assert_eq!(absorbed_connective("먹"), None, "받침이 있으면 연결어미가 표면에 남는다");
+        assert_eq!(absorbed_connective("보"), None, "보+아는 봐로 모양이 바뀐다");
+        assert_eq!(absorbed_connective("하"), None, "하+여는 해");
+        assert_eq!(absorbed_connective("기억나"), Some("아"));
+    }
+
+    #[test]
+    fn bwa_auxiliary_restores_connective() {
+        let mut tokens = vec![
+            tok("가", Pos::JKS, 0, 5), tok("보", Pos::VV, 0, 5),
+            tok("아야", Pos::EC, 0, 5), tok("겠", Pos::EP, 0, 5), tok("다", Pos::EF, 0, 5),
+        ];
+        CodebookAnalyzer::fix_bwa_auxiliary(&mut tokens);
+        assert_eq!(analysis(&tokens), [("가", Pos::VV), ("아", Pos::EC), ("보", Pos::VX),
+            ("아야", Pos::EC), ("겠", Pos::EP), ("다", Pos::EF)]);
+
+        // 어간 뒤의 어/EC는 이미 연결어미다(켜봐 = 켜/VV 어/EC 보/VX 아/EF).
+        let mut tokens = vec![
+            tok("켜", Pos::VV, 0, 2), tok("어", Pos::EC, 0, 2), tok("보", Pos::VX, 0, 2), tok("아", Pos::EF, 0, 2),
+        ];
+        let before = owned(&tokens);
+        CodebookAnalyzer::fix_bwa_auxiliary(&mut tokens);
+        assert_eq!(owned(&tokens), before);
+    }
+
+    #[test]
+    fn bwa_auxiliary_after_initial_ending() {
+        let mut tokens = vec![tok("자", Pos::EC, 0, 3), tok("보", Pos::VX, 0, 3), tok("ㄹ까", Pos::EF, 0, 3)];
+        CodebookAnalyzer::fix_bwa_auxiliary(&mut tokens);
+        assert_eq!(analysis(&tokens), [("자", Pos::VV), ("아", Pos::EC), ("보", Pos::VX), ("ㄹ까", Pos::EF)]);
+
+        // 보 뒤에 체언이 붙으면 이름을 잘못 나눈 것이다(아본단자).
+        let mut tokens = vec![
+            tok("아", Pos::EC, 0, 4), tok("보", Pos::VX, 0, 4), tok("ㄴ", Pos::ETM, 0, 4), tok("단자", Pos::NNG, 0, 4),
+        ];
+        let before = owned(&tokens);
+        CodebookAnalyzer::fix_bwa_auxiliary(&mut tokens);
+        assert_eq!(owned(&tokens), before);
+    }
+
+    #[test]
+    fn output_rules_name_suffix_and_copula() {
+        let mut tokens = vec![tok("민영", Pos::NNG, 0, 5), tok("이", Pos::JKS, 0, 5), tok("한테", Pos::JKB, 0, 5)];
+        CodebookAnalyzer::fix_name_suffix_i(&mut tokens);
+        assert_eq!(tokens[1].pos, Pos::XSN);
+
+        // 제가요의 요는 격조사가 아니므로 주격조사를 유지한다.
+        let mut tokens = vec![tok("제", Pos::NP, 0, 3), tok("이", Pos::JKS, 0, 3), tok("요", Pos::JX, 0, 3)];
+        CodebookAnalyzer::fix_name_suffix_i(&mut tokens);
+        assert_eq!(tokens[1].pos, Pos::JKS);
+
+        let mut tokens = vec![tok("날", Pos::NNG, 0, 3), tok("이야", Pos::JX, 0, 3), tok("?", Pos::SF, 0, 3)];
+        CodebookAnalyzer::fix_final_iya(&mut tokens);
+        assert_eq!(analysis(&tokens), [("날", Pos::NNG), ("이", Pos::VCP), ("야", Pos::EF), ("?", Pos::SF)]);
+
+        let mut tokens = vec![tok("이거", Pos::NP, 0, 4), tok("였", Pos::EP, 0, 4), tok("지", Pos::EF, 0, 4)];
+        CodebookAnalyzer::fix_noun_yeot(&mut tokens);
+        assert_eq!(analysis(&tokens), [("이거", Pos::NP), ("이", Pos::VCP), ("었", Pos::EP), ("지", Pos::EF)]);
+
+        let mut tokens = vec![tok("언제", Pos::MAG, 0, 4), tok("이", Pos::VCP, 0, 4), tok("었", Pos::EP, 0, 4)];
+        CodebookAnalyzer::fix_eonje_copula(&mut tokens);
+        assert_eq!(tokens[0].pos, Pos::NP);
+    }
+
+    #[test]
+    fn output_rules_bare_stem() {
+        let mut tokens = vec![tok("그때", Pos::NNG, 0, 2), tok("기억나", Pos::VV, 3, 7), tok("?", Pos::SF, 3, 7)];
+        CodebookAnalyzer::fix_bare_stem(&mut tokens);
+        assert_eq!(analysis(&tokens[1..]), [("기억나", Pos::VV), ("아", Pos::EF), ("?", Pos::SF)]);
+
+        // 문장부호가 없으면 표제형 어간일 수 있어 그대로 둔다.
+        let mut tokens = vec![tok("안", Pos::MAG, 0, 1), tok("끝나", Pos::VV, 2, 4)];
+        let before = owned(&tokens);
+        CodebookAnalyzer::fix_bare_stem(&mut tokens);
+        assert_eq!(owned(&tokens), before);
+    }
+
+    #[test]
+    fn output_rules_polite_yo() {
+        let mut tokens = vec![
+            tok("모르", Pos::VV, 0, 5), tok("겠", Pos::EP, 0, 5), tok("네", Pos::EF, 0, 5), tok("요", Pos::EC, 0, 5),
+        ];
+        CodebookAnalyzer::fix_polite_yo(&mut tokens);
+        assert_eq!(analysis(&tokens), [("모르", Pos::VV), ("겠", Pos::EP), ("네요", Pos::EF)]);
+
+        let mut tokens = vec![
+            tok("학생", Pos::NNG, 0, 5), tok("이", Pos::JKS, 0, 5), tok("군", Pos::NNG, 0, 5), tok("요", Pos::JX, 0, 5),
+        ];
+        CodebookAnalyzer::fix_polite_yo(&mut tokens);
+        assert_eq!(analysis(&tokens), [("학생", Pos::NNG), ("이", Pos::VCP), ("군요", Pos::EF)]);
+
+        let mut tokens = vec![
+            tok("종류", Pos::NNG, 0, 5), tok("이", Pos::VCP, 0, 5), tok("ㄴ가", Pos::EC, 0, 5), tok("요", Pos::JX, 0, 5),
+        ];
+        CodebookAnalyzer::fix_polite_yo(&mut tokens);
+        assert_eq!(analysis(&tokens), [("종류", Pos::NNG), ("이", Pos::VCP), ("ㄴ가요", Pos::EF)]);
+
+        // 명사 뒤 군(郡)과 보조사 요는 건드리지 않는다.
+        let mut tokens = vec![tok("양평", Pos::NNP, 0, 4), tok("군", Pos::NNG, 0, 4), tok("요", Pos::JX, 0, 4)];
+        let before = owned(&tokens);
+        CodebookAnalyzer::fix_polite_yo(&mut tokens);
+        assert_eq!(owned(&tokens), before);
+    }
+
+    #[test]
+    fn output_rules_joined_hour() {
+        let text = "벌써 열두시야. 두 시야를";
+        let mut tokens = vec![
+            tok("벌써", Pos::MAG, 0, 2), tok("열두", Pos::MM, 3, 8), tok("시야", Pos::NNG, 3, 8), tok(".", Pos::SF, 3, 8),
+            tok("두", Pos::MM, 9, 10), tok("시야", Pos::NNG, 11, 14), tok("를", Pos::JKO, 11, 14),
+        ];
+        CodebookAnalyzer::fix_joined_hour(text, &mut tokens);
+        assert_eq!(analysis(&tokens), [
+            ("벌써", Pos::MAG), ("열두", Pos::MM), ("시", Pos::NNB), ("이", Pos::VCP), ("야", Pos::EF), (".", Pos::SF),
+            ("두", Pos::MM), ("시야", Pos::NNG), ("를", Pos::JKO),
+        ]);
+    }
+
+    #[test]
+    fn counter_copula_after_myeoch() {
+        let mut tokens = vec![tok("몇", Pos::NR, 0, 1), tok("도지", Pos::VV, 2, 5), tok("?", Pos::SF, 2, 5)];
+        CodebookAnalyzer::fix_sn_counter_copula(&mut tokens);
+        assert_eq!(analysis(&tokens), [
+            ("몇", Pos::NR), ("도", Pos::NNB), ("이", Pos::VCP), ("지", Pos::EF), ("?", Pos::SF),
+        ]);
     }
 }

@@ -98,6 +98,7 @@ impl Analyzer {
                 model.apply(self, &input.text, tokens);
             }
         }
+        CodebookAnalyzer::apply_output_rules(&input.text, tokens);
         if self.options.normalize_jamo {
             Self::apply_jamo_normalization(tokens);
         }
