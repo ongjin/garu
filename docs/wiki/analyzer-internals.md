@@ -111,7 +111,8 @@ build_lattice(text)          # 아크 생성 (사전 + 코드북 + 재구성 전
 
 ```bash
 # 단일/배치 분석 (analyze 경로 = 실제 출력)
-GARU_MODEL=js/models/base.gmdl cargo run -q --release --example analyze_batch <입력.txt> [--json]
+GARU_MODEL=js/models/base.gmdl cargo run -q --release --example analyze_batch <입력.txt> [--json | --json-spans]
+#   --json-spans는 형태소마다 입력 줄 기준 문자 시작·끝 위치를 붙인다(같은 어절의 형태소는 같은 위치)
 
 # top-k 학습 후보 + 점수 (analyze_topn_for_rerank, Section 16·표시용 자모 정규화 제외)
 GARU_MODEL=js/models/base.gmdl cargo run -q --release --example dump_topk <입력.txt> [k]
@@ -143,11 +144,13 @@ sample $(pgrep -n analyze_batch) 12 -mayDie -f prof.txt
 - ㅂ불규칙 정규/불규칙은 어간 토큰만으론 구분 불가 → **표면형** 필요 (둘 다 코드북이 `[stem, 어]`로 줌).
 - 어절 캐시 ≠ 사전 ≠ 코드북이 같은 어절에 서로 다른 분석을 줄 수 있고, 최종 선택은 trigram이 결정.
 - `analyze()`와 `analyze_topn()`의 후처리가 달라 결과가 갈릴 수 있음.
+- **경계가 밀린 캐시 항목**: 어떤 어절이 문맥과 관계없이 원문에 없는 형태소를 내거나 어미를 잃으면(`3권`→`ㄴ데/EC`, `할지 말지`→`어야/EC …`) 그 표면의 캐시 항목을 본다. 정답 문장을 어절로 나눠 만든 항목은 형태소가 이웃 어절 몫으로 밀릴 수 있다. 원 문장에서는 이어 붙인 형태소열이 정답과 같아서, 문장별 형태소 다중집합을 비교하는 `eval_f1.py`와 게이트가 감점하지 않는다. `analyze_batch`의 `--json-spans` 출력(아래 디버깅 방법)으로 각 형태소의 어절 위치를 확인한다. `수`→`ㄹ/ETM 수/NNB`, `줄`→`ㄹ/ETM 줄/NNB`, `어쩔`→`어쩌/VV`도 이런 항목이지만 래티스 결손을 메우고 있어 캐시에 남아 있다. 드문 ㄹ 받침 어간(`거닐`)에는 `ㄹ/ETM`을 합친 아크가 없고, FST가 단어당 품사 두 개만 담아 `줄/NNB` 아크가 없다. 그래서 단독 `수 있다`는 원문에 없는 `ㄹ/ETM`을 낸다(research-history #94).
 - 같은 어절이 앞 단어에 따라 다르게 분석된다(`활성 화학제`와 `용접 화학제`, issue #9). 원인은 두 가지다. 재순위의 `pw:`·`b:` feature는 공백을 건너 앞 어절과 붙은 것처럼 계산되고(ver 1·2는 공백 정보가 전혀 없고, ver=3은 어절 경계 feature로 이를 보정한다), Section 18 판별기가 입력 전체로 구어 여부를 정해 어절 경계 비용을 켜거나 끈다. dump_topk로 Viterbi 1위부터 확인한다. 1위가 맞으면 GMDL Section 14의 가중치와 `training/rerank/features.py`의 `extract`·`fnv1a`로 후보별 feature 기여를 다시 계산하고, 판별기 점수도 따로 본다.
 - **표면 환각(정합성 버그)**: 접미사 코드북에 키 표면 ≠ 재구성 표면인 **절단 엔트리**가 있었음 (예: 키 `배`→`[배우/VV,었/EP]`(배웠), `표`→`[표,하,었]`(표했), `시장`→`[시,장악,하,었]`). 어떤 strategy든 이를 `span=키길이` 아크로 주입하면 출력 표면이 입력과 불일치(`2.2배다.`→`배출/하/았/다`). **해결(commit)**: `parse_suffix_codebook`에서 로드 시 `suffix_analysis_stem_fits`로 필터 — stem 접두(첫 어미 전 = 내용+하/되 XSV·계사 이) 표면 길이 > 키 길이인 analysis를 제거. stem은 어미로 축약될 뿐 확장 안 되므로 초과는 불가능. 로드 필터라 A2/A3/C 모든 strategy 일괄 차단(코드북 sourced 절단 아크 11588→590으로 감소, 잔여는 content_dict 단어+접미사 조합이라 별개 mechanism·잠재). dump_arcs로 `[i..i+1]`인데 형태소가 다음절이면 이 클래스.
 
 ## 이력
 
+- 2026-12-10 경계가 밀린 캐시 항목의 증상과 점검 방법, 남긴 세 항목을 함정에 기록(issue #15, research-history #94).
 - 2026-12-09 체인 규칙 `fix_vx_main`과 구어 동형어 출력 규칙 일곱 개를 기록(issue #13·#14 잔여, research-history #93).
 - 2026-12-09 선택 결과에 적용하는 출력 규칙 단계, 감탄사 캐시의 문장부호 제거 재조회, `요` 종결 표기 충돌을 기록(issue #13·#14, research-history #91).
 - 2026-11-27 Section 14를 어절 경계 feature(ver=3)로 다시 학습하고 마진을 0으로 바꿈(research-history #88).

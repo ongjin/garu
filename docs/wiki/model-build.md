@@ -6,24 +6,26 @@
 
 | Section | 내용 | 크기 (raw bytes) |
 |---------|------|------|
-| 6 | 내용어 사전 (FST, 다중 POS) | 1,131,824 |
+| 6 | 내용어 사전 (FST, 다중 POS) | 1,131,858 |
 | 7 | 접미사 코드북 (44,754패턴, string table + u8 freq 양자화) | 1,010,614 |
 | 8 | 트라이그램 비용 (sparse bitmap + u8 양자화) | 37,061 |
 | 9 | 빈도 메타데이터 | 8 |
 | 10 | 분석기 파라미터 (mp=0.25, op=4.75, lb=1.5, sc=3.5) | 16 |
 | 11 | 모호성 테이블 (비활성) | 4 |
 | 12 | 단어 바이그램 비용 보정 (965규칙) | 8,209 |
-| 13 | 스마트 어절 캐시 (10K 엔트리, compact format) | 251,486 |
+| 13 | 스마트 어절 캐시 (10K 엔트리, compact format) | 251,261 |
 | 14 | N-best 재순위 perceptron 가중치 (142K sparse, ver=3 어절 경계 feature, varint+int16) | 425,828 |
 | 16 | 문맥 조건부 POS 교정 (58어절, 220조건) | 3,054 |
 | 17 | 최종 출력열 일치 POS 교정 (247규칙) | 10,986 |
 | 18 | 구어 탐색 비용 보정 (아크 가중치 20K + 2^15 int8 판별기, 2026-11-02) | 94,575 |
 | 19 | 사다·살다 문맥 분류 (해시 17,535개와 int8 계수) | 87,687 |
-| — | **brotli q=11 압축 후** | **1,513,358 B** |
+| — | **brotli q=11 압축 후** | **1,512,783 B** |
 
 ⚠️ **Section 7 string table은 u16 오프셋 한계(65,535 B)에 거의 닿아 있다** — 현행 `MIN_SUFFIX_FREQ=75`에서 64,556 B(98.5%)라 형태를 ~140개만 더 늘려도 넘친다. 빌더는 넘칠 때만 sub-version 2(u32 오프셋)로 승격하고 그 미만은 기존 포맷 그대로 기록하므로 현행 모델은 byte-identical이다(research-history #54). 디코더는 1·2 모두 읽는다. **승격된 모델은 0.9.16 이하 런타임이 못 읽으니 배포 시 버전 게이트 확인.** 임계를 낮춰 코드북을 키우는 것 자체는 F1 이득이 없다(th=10에서 +0.03pp에 모델 +53%).
 
 `build_codebook_model.py`는 Section 13(어절 캐시)을 **기존 `eojeol_cache.bin`을 그대로 기록** — 캐시를 리빌드하지 않는다(curated 캐시 보존, full rebuild는 -2pp 회귀 위험). 출력은 `models/codebook.gmdl` → `js/models/base.gmdl`로 복사. 소스가 동기화돼 있으면 무변경 리빌드는 byte-identical(재현성 보장).
+
+캐시 항목을 넣거나 지울 때는 `training/patch_cache_add_candidates.py`의 `parse_cache`·`serialize_cache`를 쓴다. 무변경 왕복은 바이트 동일하다. 새 항목은 형태소가 그 어절 표면에서 나오는지 확인한다. 정답 문장을 어절로 나눌 때 경계가 밀린 항목(`3권`→`ㄴ데/EC`)은 문장 단위 F1에 드러나지 않고, 그 어절이 나오는 다른 문맥에 원문에 없는 형태소를 넣는다. 점검 방법은 [분석기 내부 구조](analyzer-internals.md)의 함정 절에 있다.
 
 ⚠️ **두 모델 파일은 반드시 동기 유지**: `models/codebook.gmdl`은 integration 테스트 픽스처, `js/models/base.gmdl`은 배포본. 0.9.9 때 `export_weights.py`가 js 쪽만 갱신해 픽스처가 Section 14 없는 구버전으로 남았고, 그 결과 재순위 wrong-override 회귀 3건(대박→대+박, 갈리없는데, 인가가)이 테스트에 안 잡힌 채 배송됨(2026-07-16 픽스처 동기화로 발견, research-history #37). gmdl을 직접 수정하는 도구를 쓸 때는 두 파일 모두 갱신할 것.
 
@@ -140,6 +142,8 @@ python3 training/lexicon/replay.py --baseline /tmp/garu-baseline-3229d92.gmdl
 - `training/neural/prepare_data.py`, `training/neural/experiment_all.py` — *(폐기된 CNN 학습용. 현재 분석기는 CNN 미사용 — `research-history.md` 참조)*
 
 ## 이력
+
+- 2026-12-10 이슈 #15 수정으로 어절 캐시에서 경계가 이웃 어절로 밀린 항목 9개(`3권`→`ㄴ데/EC`, `할지`→`어야/EC` 등)를 지우고 내용어 사전에서 `3권/NNG`를 지웠다. 캐시는 10,384→10,375항목이다. `content_dict.txt`는 Git 밖 파일이라 지운 줄은 연구 이력 #94에 남긴다. 모델 1,512,783B(−575B), SHA-256 `0de5308efd6376cbf202846d8f3fb95df5bda05a218a021434aa4dfe03a5c36a`.
 
 - 2026-12-09 이슈 #13·#14 수정으로 내용어 사전에서 숫자 + 단위 NNP 40개(`1월`, `2번` 등)와 가짜 어간 `오느/VV`를 지우고, 어절 캐시에서 `가게` 항목을 지웠다. 구어 보강 목록(`SPOKEN_SUFFIX_BUMPS`)에 `였지`·`였어`·`였어요`를 더했다. `content_dict.txt`는 Git 밖 파일이라 지운 목록은 연구 이력 #91에 남긴다. 모델 1,513,358B(+86B), SHA-256 `157288db9190c5e29ce8017f42a8abdc2b90d089df97da0a5c702b0391b2cb39`.
 

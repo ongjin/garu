@@ -297,6 +297,46 @@ fn spoken_homographs_by_context() {
 }
 
 #[test]
+fn three_volumes() {
+    // 캐시의 3권 항목(ㄴ데/EC)과 사전의 3권/NNG(삼권)가 수 3 뒤의 권을 가로챘다(이슈 #15).
+    use Pos::{EF, EP, NNB, NNG, SN, VV, XSN};
+    let analyzer = load_analyzer();
+    assert_analysis(&analyzer, "3권", &[("3", SN), ("권", NNB)]);
+    assert_analysis(&analyzer, "책 3권", &[("책", NNG), ("3", SN), ("권", NNB)]);
+    assert_analysis(&analyzer, "3권 읽었어", &[("3", SN), ("권", NNB), ("읽", VV), ("었", EP), ("어", EF)]);
+    assert_analysis(&analyzer, "3권씩 읽어", &[("3", SN), ("권", NNB), ("씩", XSN), ("읽", VV), ("어", EF)]);
+    assert_analysis(&analyzer, "만화책 3권 빌려줘", &[
+        ("만화책", NNG), ("3", SN), ("권", NNB), ("빌려주", VV), ("어", EF),
+    ]);
+}
+
+#[test]
+fn shifted_cache_entries() {
+    // 0.8.0에 골드 문장으로 만든 캐시 항목 일부는 형태소가 이웃 어절로 밀려 있어
+    // 원문에 없는 형태소를 넣거나 어미를 지웠다(이슈 #15).
+    use Pos::{EC, EF, EP, ETM, ETN, JKB, JKO, JX, MAG, NNG, NP, VA, VCP, VV, VX, XSV};
+    let analyzer = load_analyzer();
+    assert_analysis(&analyzer, "할지 말지 고민이다", &[
+        ("하", VV), ("ㄹ지", EC), ("말", VX), ("ㄹ지", EC), ("고민", NNG), ("이", VCP), ("다", EF),
+    ]);
+    assert_analysis(&analyzer, "뭘 할지 모르겠다", &[
+        ("뭐", NP), ("ㄹ", JKO), ("하", VV), ("ㄹ지", EC), ("모르", VV), ("겠", EP), ("다", EF),
+    ]);
+    assert_analysis(&analyzer, "선물 사줘야 하는데", &[
+        ("선물", NNG), ("사", VV), ("아", EC), ("주", VX), ("어야", EC), ("하", VX), ("는데", EC),
+    ]);
+    assert_analysis(&analyzer, "생각해본 결과", &[
+        ("생각", NNG), ("하", XSV), ("아", EC), ("보", VX), ("ㄴ", ETM), ("결과", NNG),
+    ]);
+    assert_analysis(&analyzer, "그건 눈밭뿐이었다", &[
+        ("그거", NP), ("ㄴ", JX), ("눈밭", NNG), ("뿐", JX), ("이", VCP), ("었", EP), ("다", EF),
+    ]);
+    assert_analysis(&analyzer, "아직 포기하기엔 이르다", &[
+        ("아직", MAG), ("포기", NNG), ("하", XSV), ("기", ETN), ("에", JKB), ("ㄴ", JX), ("이르", VA), ("다", EF),
+    ]);
+}
+
+#[test]
 fn danish_bakery_terms() {
     let analyzer = load_analyzer();
     for pastry in ["페이스트리", "퀸아망"] {
