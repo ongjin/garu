@@ -83,6 +83,14 @@ def build_content_dict_fst(dict_path: Path) -> tuple[bytes, int]:
             if word not in best or freq > best[word][1]:
                 best[word] = (tag, freq)
 
+    # Number + unit entries that beat the number + unit analysis (issue #16):
+    # 1가지씩 → 1가/NNG 지/XSN, 5도에 → 5도/NNG 에/JKB. NIKL 2021 splits these
+    # eojeols (one token : split = 1가 2:12, 2가 0:21, 3가 0:30, 4가 0:30,
+    # 3상 0:1, 5도 8:18). 3가 and 4가 already fall under MIN_CONTENT_FREQ.
+    DIGIT_UNIT_DROPS = {"1가", "2가", "3가", "4가", "3상", "5도"}
+    for word in DIGIT_UNIT_DROPS:
+        best.pop(word, None)
+
     if max_freq == 0:
         max_freq = 1
 
@@ -235,6 +243,15 @@ def build_content_dict_fst(dict_path: Path) -> tuple[bytes, int]:
         "조이": ("VV", 18),   # NIKL 2021 verb count; keep standalone 조이/NNP
     }
 
+    # Bound-noun unit readings that lose the secondary slot to a more frequent
+    # one (issue #16). NIKL 2021 tags 가지 VX 44%, VV 32%, NNB 23%; with VX as
+    # the secondary, 1가지·두 가지씩 had no NNB arc and came out as 가지/VV.
+    # The auxiliary 가지고 still comes from the suffix codebook (가지/VX + 고/EC).
+    # Format: word -> (POS, freq); 10880 ≈ 23% of the 가지/VV entry (47,329).
+    UNIT_NOUN_DUAL = {
+        "가지": ("NNB", 10880),
+    }
+
     # 위키 제목 유입으로 NNP 단독 등재된 일반명사(대역폭·디코더·쿼리·노드 등)에
     # NNG를 secondary로 주입. 사전이 이들의 일반명사 읽기를 아예 안 만들어 top-100
     # 후보에도 정답이 없던 클래스 — 아크가 없으니 재순위로는 접근 불가였다.
@@ -277,6 +294,12 @@ def build_content_dict_fst(dict_path: Path) -> tuple[bytes, int]:
                         f.write(f"{word}\t{pos_byte(alt_tag)}\t{alt_freq}\n")
                         secondary_written = True
                         homograph_added += 1
+
+                # Forced bound-noun unit dual-POS override
+                if not secondary_written and word in UNIT_NOUN_DUAL:
+                    alt_tag, alt_freq = UNIT_NOUN_DUAL[word]
+                    f.write(f"{word}\t{pos_byte(alt_tag)}\t{alt_freq}\n")
+                    secondary_written = True
 
                 # NNP 단독 등재된 일반명사에 NNG secondary (동일 freq)
                 if not secondary_written and tag == "NNP" and word in NNG_DUAL:

@@ -1863,3 +1863,98 @@ fn grinding_and_motion_verbs() {
         ("칼", Pos::NNG), ("가", Pos::VV), ("는", Pos::ETM), ("숫돌", Pos::NNG),
     ]);
 }
+
+#[test]
+fn issue16_number_units() {
+    // 문어로 판별된 문장에서 2분이 2부/NNG + ㄴ, 3쌍이 오타 교정 3상/NNG,
+    // 1가지·5도가 사전의 1가·5도/NNG로 나왔다(이슈 #16).
+    use Pos::{EF, EP, JKB, JKO, JX, MM, NNB, NNG, NNP, SF, SN, SO, SP, SW, VCP, VV, XSN};
+    let analyzer = load_analyzer();
+    assert_analysis(&analyzer, "방범모드를 켰어요. 2분 뒤부터 집을 지킬게요.", &[
+        ("방범", NNG), ("모드", NNG), ("를", JKO), ("켜", VV), ("었", EP), ("어요", EF), (".", SF),
+        ("2", SN), ("분", NNB), ("뒤", NNG), ("부터", JX), ("집", NNG), ("을", JKO),
+        ("지키", VV), ("ㄹ게", EF), ("요", JX), (".", SF),
+    ]);
+    assert_analysis(&analyzer, "방범모드를 켰어요. 1분 30초 뒤부터 집을 지킬게요.", &[
+        ("방범", NNG), ("모드", NNG), ("를", JKO), ("켜", VV), ("었", EP), ("어요", EF), (".", SF),
+        ("1", SN), ("분", NNB), ("30", SN), ("초", NNB), ("뒤", NNG), ("부터", JX), ("집", NNG), ("을", JKO),
+        ("지키", VV), ("ㄹ게", EF), ("요", JX), (".", SF),
+    ]);
+    // NIKL 2021은 수 뒤 쌍을 모두 NNG로 적는다.
+    assert_analysis(&analyzer, "양말 3쌍만", &[("양말", NNG), ("3", SN), ("쌍", NNG), ("만", JX)]);
+    assert_analysis(&analyzer, "1가지씩", &[("1", SN), ("가지", NNB), ("씩", XSN)]);
+    assert_analysis(&analyzer, "2가지에", &[("2", SN), ("가지", NNB), ("에", JKB)]);
+    assert_analysis(&analyzer, "두 가지씩", &[("두", MM), ("가지", NNB), ("씩", XSN)]);
+    assert_analysis(&analyzer, "5도에", &[("5", SN), ("도", NNB), ("에", JKB)]);
+    assert_analysis(&analyzer, "영하 5도만", &[("영하", NNG), ("5", SN), ("도", NNB), ("만", JX)]);
+    assert_analysis(&analyzer, "서울 -1도, 인천 5도", &[
+        ("서울", NNP), ("-", SO), ("1", SN), ("도", NNB), (",", SP), ("인천", NNP), ("5", SN), ("도", NNB),
+    ]);
+    assert_analysis(&analyzer, "▲제주 5도다.", &[
+        ("▲", SW), ("제주", NNP), ("5", SN), ("도", NNB), ("이", VCP), ("다", EF), (".", SF),
+    ]);
+}
+
+#[test]
+fn issue16_units_keep_other_readings() {
+    // 구어의 수 + 도는 보조사, 가지는 문맥에 따라 보조 용언·동사·명사다.
+    use Pos::{EC, EF, EP, ETM, IC, JKO, JKS, JX, MAG, NNB, NNG, NP, SN, VA, VV, VX};
+    let analyzer = load_analyzer();
+    assert_analysis(&analyzer, "음 나도 50 대 50도 좋은 거 같아", &[
+        ("음", IC), ("나", NP), ("도", JX), ("50", SN), ("대", NNB), ("50", SN), ("도", JX),
+        ("좋", VA), ("은", ETM), ("거", NNB), ("같", VA), ("아", EF),
+    ]);
+    assert_analysis(&analyzer, "해 가지고 왔어", &[
+        ("하", VV), ("아", EC), ("가지", VX), ("고", EC), ("오", VV), ("았", EP), ("어", EF),
+    ]);
+    assert_analysis(&analyzer, "돈을 가지고 왔어", &[
+        ("돈", NNG), ("을", JKO), ("가지", VV), ("고", EC), ("오", VV), ("았", EP), ("어", EF),
+    ]);
+    assert_analysis(&analyzer, "가지가 부러졌다", &[
+        ("가지", NNG), ("가", JKS), ("부러지", VV), ("었", EP), ("다", EF),
+    ]);
+    assert_analysis(&analyzer, "그건 1도 안 궁금해", &[
+        ("그거", NP), ("ㄴ", JX), ("1", SN), ("도", JX), ("안", MAG), ("궁금하", VA), ("아", EF),
+    ]);
+}
+
+#[test]
+fn issue16_context_cases() {
+    use Pos::{EC, EF, EP, ETM, JKB, JKS, JX, MAG, NNB, NNG, NP, SF, SN, SP, VA, VCP, VV};
+    let analyzer = load_analyzer();
+    // 모음 뒤에서 표면에서 빠진 계사
+    assert_analysis(&analyzer, "2027년 설날 언제야", &[
+        ("2027", SN), ("년", NNB), ("설날", NNG), ("언제", NP), ("이", VCP), ("야", EF),
+    ]);
+    // 받침 뒤 모음형 조사(생각 + 나/JC)로 바꾸는 재순위를 막고, 구어 문장 끝 어간에 어미를 복원
+    assert_analysis(&analyzer, "그때 생각나", &[("그때", NNG), ("생각나", VV), ("아", EF)]);
+    assert_analysis(&analyzer, "옛날 생각나", &[("옛날", NNG), ("생각나", VV), ("아", EF)]);
+    // 어절 첫 라면은 명사, 체언 뒤 라면은 조건 어미
+    assert_analysis(&analyzer, "라면은 국물이 많은 게 좋아요", &[
+        ("라면", NNG), ("은", JX), ("국물", NNG), ("이", JKS), ("많", VA), ("은", ETM),
+        ("거", NNB), ("이", JKS), ("좋", VA), ("아요", EF),
+    ]);
+    assert_analysis(&analyzer, "라면에 계란 넣을까?", &[
+        ("라면", NNG), ("에", JKB), ("계란", NNG), ("넣", VV), ("을까", EF), ("?", SF),
+    ]);
+    assert_analysis(&analyzer, "부자라면 좋겠다", &[
+        ("부자", NNG), ("이", VCP), ("라면", EC), ("좋", VA), ("겠", EP), ("다", EF),
+    ]);
+    assert_analysis(&analyzer, "공휴일 뭐 있어", &[("공휴일", NNG), ("뭐", NP), ("있", VA), ("어", EF)]);
+    // 표준국어대사전 품사(부사). 전에는 오타 교정이 댕을 땡으로 바꿨다.
+    assert_analysis(&analyzer, "딩동댕, 맞았어요!", &[
+        ("딩동댕", MAG), (",", SP), ("맞", VV), ("았", EP), ("어요", EF), ("!", SF),
+    ]);
+}
+
+#[test]
+fn issue16_legacy_promise_endings() {
+    // 제보 환경(use_legacy_promise_endings)에서도 같은 단위 분석이 나온다.
+    use Pos::{EF, EP, JKO, JX, NNB, NNG, SF, SN, VV};
+    let mut analyzer = load_analyzer();
+    analyzer.use_legacy_promise_endings();
+    assert_analysis(&analyzer, "방범모드를 켰어요. 2분 뒤부터 지킬게요.", &[
+        ("방범", NNG), ("모드", NNG), ("를", JKO), ("켜", VV), ("었", EP), ("어요", EF), (".", SF),
+        ("2", SN), ("분", NNB), ("뒤", NNG), ("부터", JX), ("지키", VV), ("ㄹ게요", EF), (".", SF),
+    ]);
+}

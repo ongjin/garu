@@ -210,6 +210,11 @@ impl SearchCost {
         self.router.as_ref().map_or(true, |r| r.score(text) > r.threshold as f64)
     }
 
+    /// 판별기가 있고 입력을 구어로 판별할 때만 true.
+    pub fn routes_spoken(&self, text: &str) -> bool {
+        self.router.as_ref().is_some_and(|r| r.score(text) > r.threshold as f64)
+    }
+
     pub fn delta(&self, features: &[u32]) -> f32 {
         let sum: f32 = features.iter()
             .filter(|&&f| self.present[f as usize / 64] >> (f % 64) & 1 == 1)

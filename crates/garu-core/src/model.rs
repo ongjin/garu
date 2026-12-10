@@ -28,6 +28,17 @@ impl Default for AnalyzerOptions {
 
 enum OutputPath { Selected, Candidate }
 
+/// 모음으로 끝난 체언 뒤에만 붙는 조사 이형태. 받침 뒤에는 이나·이랑·이야·을·은·이·과가 온다.
+const VOWEL_PARTICLES: &[(&str, Pos)] = &[
+    ("나", Pos::JC), ("나", Pos::JX), ("랑", Pos::JC), ("랑", Pos::JKB), ("야", Pos::JX),
+    ("를", Pos::JKO), ("는", Pos::JX), ("가", Pos::JKS), ("가", Pos::JKC), ("와", Pos::JC), ("와", Pos::JKB),
+];
+
+fn has_coda(ch: char) -> bool {
+    let offset = (ch as u32).wrapping_sub(0xAC00);
+    offset < 11172 && offset % 28 != 0
+}
+
 pub struct Analyzer {
     codebook: CodebookAnalyzer,
     options: AnalyzerOptions,
@@ -98,7 +109,7 @@ impl Analyzer {
                 model.apply(self, &input.text, tokens);
             }
         }
-        CodebookAnalyzer::apply_output_rules(&input.text, tokens);
+        self.codebook.apply_output_rules(&input.text, tokens);
         if self.options.normalize_jamo {
             Self::apply_jamo_normalization(tokens);
         }
@@ -217,9 +228,11 @@ impl Analyzer {
             }
             // Section 14 ver 1·2 feature는 공백을 보지 못해 `활성 화학제`의 화/XSN을
             // `활성화`처럼 채점했다. 어절 첫 파생 접미사가 늘어나는 교체는 하지 않는다(#9).
+            // 받침 뒤 모음형 조사(생각 + 나/JC)가 늘어나는 교체도 하지 않는다(#16).
+            let (chosen, current) = (&candidates[rr_best].tokens, &candidates[best_idx].tokens);
             if rr_best != best_idx && rr_best_s - current_s > rr.margin()
-                && Self::initial_suffix_count(&candidates[rr_best].tokens)
-                    <= Self::initial_suffix_count(&candidates[best_idx].tokens)
+                && Self::initial_suffix_count(chosen) <= Self::initial_suffix_count(current)
+                && Self::allomorph_mismatches(chosen) <= Self::allomorph_mismatches(current)
             {
                 best_idx = rr_best;
             }
@@ -373,6 +386,18 @@ impl Analyzer {
         count
     }
 
+    /// 받침 있는 체언 바로 뒤에 모음형 조사가 붙은 수(생각 + 나/JC). NIKL 2021에서
+    /// 이 결합은 205,041건 중 원문 오기 28건뿐이다(말씀를, 미국와).
+    fn allomorph_mismatches(tokens: &[Token]) -> usize {
+        tokens.windows(2).filter(|w| {
+            let (noun, particle) = (&w[0], &w[1]);
+            noun.start == particle.start
+                && matches!(noun.pos, Pos::NNG | Pos::NNP | Pos::NNB | Pos::NP | Pos::NR)
+                && noun.text.chars().last().is_some_and(has_coda)
+                && VOWEL_PARTICLES.iter().any(|&(form, pos)| particle.text == form && particle.pos == pos)
+        }).count()
+    }
+
     fn should_expand_contextual_nbest(text: &str) -> bool {
         text.contains("대박")
     }
@@ -498,5 +523,26 @@ impl Analyzer {
                 && window[3].text == "ㄴ데"
                 && window[3].pos == Pos::EC
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tok(text: &str, pos: Pos, start: usize) -> Token {
+        Token { text: text.to_string(), pos, start, end: start + 2, score: None }
+    }
+
+    #[test]
+    fn allomorph_mismatch_needs_coda_and_same_eojeol() {
+        let coda = [tok("생각", Pos::NNG, 0), tok("나", Pos::JC, 0)];
+        assert_eq!(Analyzer::allomorph_mismatches(&coda), 1);
+
+        let vowel = [tok("사과", Pos::NNG, 0), tok("나", Pos::JC, 0)];
+        assert_eq!(Analyzer::allomorph_mismatches(&vowel), 0);
+
+        let spaced = [tok("생각", Pos::NNG, 0), tok("나", Pos::JC, 3)];
+        assert_eq!(Analyzer::allomorph_mismatches(&spaced), 0);
     }
 }
