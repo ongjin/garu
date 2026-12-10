@@ -200,7 +200,7 @@ export class GaruBase {
     return {
       version: this._wasm.constructor.version(),
       size: this._modelSize,
-      accuracy: this.promiseEndings === 'legacy' ? 0.9628 : 0.9627,
+      accuracy: this.promiseEndings === 'legacy' ? 0.9631 : 0.9630,
     };
   }
 
