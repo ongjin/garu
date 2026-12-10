@@ -70,6 +70,8 @@ build_lattice(text)          # 아크 생성 (사전 + 코드북 + 재구성 전
 
 **(2) `fix_*` 체인** — ⚠️ **`analyze()`(30개)와 `analyze_topn()`(40개)가 다르다.** analyze_topn에만 있는 것: `fix_oneora, fix_haeyo_endings, fix_yo_jx_merge, fix_extra_endings, fix_mag_copula_ya, fix_myeoch_si_ya, fix_sn_counter_copula, fix_han_standalone_mm, fix_lge_endings, fix_iri_mag`. **새 fix_ 규칙 추가 시 두 곳 다 등록**할지 판단할 것 (issue #4 `fix_deusi_honorific`, `fix_geuraeseo_maj`, `fix_si_dependent_noun`, `fix_quote_jkq`, `fix_it_copula`와 2026-07 룰 4종 `fix_geureon_mm`/`fix_seyo_merge`/`fix_jeoneun_np`/`fix_present_copula`, 체언 뒤 어절 첫 VX를 VV로 바꾸는 `fix_vx_main`은 양쪽 등록). 체인 규칙은 재순위 feature 입력도 바꾼다. `fix_vx_main`은 이 효과로 체언 뒤 VX 후보가 덜 불리해져 출력 규칙으로 둘 때보다 고정셋에서 나았다(research-history #93). **주의: model.rs Analyzer는 `analyze_topn`만 쓴다 — analyze에만 등록하면 실 파이프라인에서 무발동**(fix_it_copula 최초 누락 사례).
 
+**이슈 #16 후속 체인 규칙** (research-history #96). `fix_vx`는 먼저 `fix_gajigo_after_ef`를 부른다. 다음 어절이 `가지/VV + 고`로 시작하면 앞 어절 끝 `아/어 EF`를 EC로, `가지`를 VX로, `고`를 EC로 바꾼다(`피곤해 가지고`). `fix_vx_main`은 `-게` 뒤 어절 첫 VX도 `하`가 아니면 VV로 바꾼다(`크게 오는`, `재밌게 봤다`). `-게 하다`는 NIKL 2021에서 VV와 VX로 갈려 남겼다. `analyze_topn`에만 있는 `fix_sn_counter_copula`는 숫자 바로 뒤의 어절 끝 `도로/NNG`를 `도/NNB 로/JKB`로 나눈다(`20도로 어제보다`). 뒤에 문장부호만 올 때로 좁혀 도로 이름(`1100도로는`, `5·16도로교차로`)은 그대로다. 이 규칙들도 재순위 feature를 바꾼다. `-게` 조건 뒤 sx25 `무한도전을 정말 재밌게 봤던`의 선택이 `무한/NNG 도전/NNG`로 옮겨 갔다.
+
 ⚠️ **POS 보정의 일부는 codebook이 아니라 `model.rs`의 R1~R6 override에 있다** (codebook fix_* 이후 실행되므로 codebook에서 고쳐도 덮인다). 시간명사 오늘/어제/지금(조사앞 NNG·그 외 MAG)은 **R1**, 내일→NNG는 R2, 뭐/저기→NP는 R3/R4, NNP→NNG 힌트는 R6. 시간명사·지시대명사 POS는 여기와 그 뒤의 Section 16 적용 여부를 함께 확인한다.
 
 **재순위 perceptron (GMDL Section 14, 2026-07-13 채택 — 현 배포 모델 포함)**: Section 14가 있으면 후보 폭이 k=5→10으로 확장되고, `analyze_inner`의 최종 선택 블록(viterbi cost − context bonus argmin) 뒤에서 perceptron 점수가 확신 마진(모델에 저장, 현행 0)을 넘고 아래 접미사 조건을 지킬 때만 선택을 교체. Section 14 ver=3 가중치는 같은 어절 토큰이 공유하는 `start`로 공백을 찾아 어절 경계 feature(`sb:`·`spw:`·`sw:`)를 더한다(포맷과 학습은 [모델 빌드](model-build.md)). feature 입력은 후보 clone에 `apply_rerank_rules`로 model 레벨 보정(adj_root_xsa/protected_aux/R1~R6 순서)을 적용한 것 — 학습 덤프가 쓰는 `Analyzer::analyze_topn_for_rerank`와 같은 함수다. Section 16 교정과 표시용 자모 정규화는 점수 입력에 포함하지 않는다. early-return 경로(의존명사 패턴)는 재순위를 타지 않음. Section 14 없으면 재순위만 무동작(k=5). ⚠️ nbest는 k에 따라 상위권 구성이 달라진다(빔 효과): nbest(5) ≠ nbest(20)[:5] — k=5 재순위가 +0.25pp에 그친 원인. **rank1은 k와 무관하게 동일하지만(9,000문장 100% 일치) rank2 이하는 k에 의존한다** — 그래서 `cand[1].score − cand[0].score` 마진을 작은 k로 미리 구해 큰 k를 건너뛰는 최적화는 성립하지 않는다(research-history #39).
@@ -91,10 +93,12 @@ build_lattice(text)          # 아크 생성 (사전 + 코드북 + 재구성 전
 - `fix_joined_hour`: 붙여 쓴 고유어 수 + `시야`(`두시야`)를 `두/MM 시/NNB 이/VCP 야/EF`로 바꾼다. 래티스에 `시/NNB` 아크가 없다.
 - `fix_name_suffix_i`: 체언 + `이/JKS` + 격조사(`민영이한테`)의 `이`를 XSN으로 바꾼다. 주격조사 뒤에는 격조사가 올 수 없다.
 - `fix_bare_degree`: 판별기가 문어로 본 입력에서 수의 어절이 `도/JX`로 끝나면 단위 NNB로 바꾼다(`서울 -1도`, `인천 5도`). 이름 속 수(`F-15도`, `중3도`)와 부정 앞 `1도 안`은 제외한다. 구어 참조는 `50 대 50도 좋은`의 `도`를 보조사로 적는다.
+- `fix_counter_gaji`: 어절 첫 `가지/NNB` 앞 낱말이 SN·NR·MM·XSN(`200여 가지`)이 아니면 NNG로 바꾼다(`올리브 가지를`). `가지`의 사전 두 번째 품사가 NNB라 생긴 오류다(#95). 출력 규칙이라 `한 가지`의 `한`은 이미 MM이다. 같은 어절 안의 `가지`(`열세가지`)는 건드리지 않는다. 후보 체인에 두면 `한 가지`(`fix_nnb` 안)나 `열세가지`(`fix_han_standalone_mm` 뒤)를 잘못 바꿨다.
 - `fix_initial_ramen`: 어절 첫 `라면/EC·EF`와 표면에 없는 계사를 붙인 `이/VCP + 라면/EC`를 `라면/NNG`로 바꾼다. 어미는 어절 첫머리에 올 수 없다. `라면/NNG`는 코드북의 `라면/EC`와 겹쳐 사전에서 빠지고, 사전에 되살리면 `축구선수라면`까지 명사가 된다.
 - `fix_final_iya`·`fix_noun_yeot`: 문장 끝 체언 + `이야/JX`·`야/JX`와 체언 바로 뒤 `였/EP`에서 계사를 복원한다(`날이야`, `언제야`, `이거였지`).
 - `fix_eonje_copula`: 계사 앞 `언제/MAG`를 NP로 바꾼다.
 - `fix_mwo_exist`: 단독 어절 `뭐/IC` 다음 어절이 `있`으로 시작하고 종결어미를 가지면 NP로 바꾼다(`공휴일 뭐 있어`). 연결·관형형 앞의 군말 `뭐`는 그대로 둔다.
+- `fix_dae_bo`: 단독 어절 `하나`·`둘`·`셋`·`넷`(NR) 뒤 단독 어절 `대/NNB`의 다음 어절이 `보`와 어미뿐이면 `대/VV 어/EC 보/VX`로 바꾼다(`하나 대 봐`). 고유어 수사는 단위 앞에서 `한`·`두`·`세`·`네`로 쓰므로 이 자리의 `대`는 단위가 아니다. `하나 대 둘`은 그대로다.
 - `fix_bare_stem`: 문장부호 앞에 어미 없이 남은 어간(`기억나?`)에 어간 모음이 흡수한 `아`·`어`를 EF로 복원한다. 부호가 없으면 판별기가 구어로 볼 때만 복원한다(`그때 생각나`). 부호 없는 제목형 어간(`안끝나`)은 문어로 판별돼 그대로 남는다.
 - `fix_polite_yo`: `네/EF 요/EC`, `군/NNG 요/JX`, `ㄴ가/EC 요/JX`를 합친 EF로 바꾼다.
 - `fix_off_verb`·`fix_owner_kkeo`: 을/를이나 끄다의 목적어 명사(`OFF_OBJECTS`) 뒤 `꺼/NNB`를 `끄/VV + 어`로, 목록 밖 명사 뒤 문장 끝 `끄/VV 어야/EC`를 `꺼/NNB 이/VCP 야/EF`로 바꾼다(`불 꺼`, `누구 꺼야`).
@@ -155,6 +159,7 @@ sample $(pgrep -n analyze_batch) 12 -mayDie -f prof.txt
 
 ## 이력
 
+- 2026-12-10 체인 규칙 `fix_gajigo_after_ef`, `fix_vx_main`의 `-게` 조건, 수 뒤 `도로` 분리와 출력 규칙 `fix_counter_gaji`·`fix_dae_bo`를 기록(issue #16 후속, research-history #96).
 - 2026-12-10 숫자 위치의 A3·오타 교정 제외, 재순위 교체의 조사 이형태 조건, 판별기를 쓰는 출력 규칙(`fix_bare_stem`, `fix_bare_degree`)과 `fix_initial_ramen`·`fix_mwo_exist`를 기록(issue #16, research-history #95).
 - 2026-12-10 경계가 밀린 캐시 항목의 증상과 점검 방법, 남긴 세 항목을 함정에 기록(issue #15, research-history #94).
 - 2026-12-09 체인 규칙 `fix_vx_main`과 구어 동형어 출력 규칙 일곱 개를 기록(issue #13·#14 잔여, research-history #93).

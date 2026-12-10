@@ -6,8 +6,8 @@
 
 | Section | 내용 | 크기 (raw bytes) |
 |---------|------|------|
-| 6 | 내용어 사전 (FST, 다중 POS) | 1,131,858 |
-| 7 | 접미사 코드북 (44,754패턴, string table + u8 freq 양자화) | 1,010,614 |
+| 6 | 내용어 사전 (FST, 다중 POS) | 1,131,595 |
+| 7 | 접미사 코드북 (44,783패턴, string table + u8 freq 양자화) | 1,011,236 |
 | 8 | 트라이그램 비용 (sparse bitmap + u8 양자화) | 37,061 |
 | 9 | 빈도 메타데이터 | 8 |
 | 10 | 분석기 파라미터 (mp=0.25, op=4.75, lb=1.5, sc=3.5) | 16 |
@@ -19,7 +19,7 @@
 | 17 | 최종 출력열 일치 POS 교정 (247규칙) | 10,986 |
 | 18 | 구어 탐색 비용 보정 (아크 가중치 20K + 2^15 int8 판별기, 2026-11-02) | 94,575 |
 | 19 | 사다·살다 문맥 분류 (해시 17,535개와 int8 계수) | 87,687 |
-| — | **brotli q=11 압축 후** | **1,512,783 B** |
+| — | **brotli q=11 압축 후** | **1,511,930 B** |
 
 ⚠️ **Section 7 string table은 u16 오프셋 한계(65,535 B)에 거의 닿아 있다** — 현행 `MIN_SUFFIX_FREQ=75`에서 64,556 B(98.5%)라 형태를 ~140개만 더 늘려도 넘친다. 빌더는 넘칠 때만 sub-version 2(u32 오프셋)로 승격하고 그 미만은 기존 포맷 그대로 기록하므로 현행 모델은 byte-identical이다(research-history #54). 디코더는 1·2 모두 읽는다. **승격된 모델은 0.9.16 이하 런타임이 못 읽으니 배포 시 버전 게이트 확인.** 임계를 낮춰 코드북을 키우는 것 자체는 F1 이득이 없다(th=10에서 +0.03pp에 모델 +53%).
 
@@ -41,7 +41,7 @@
 
 교정은 후보 생성·재순위·기존 model 보정이 끝난 뒤 적용한다. 선택된 어절의 형태·POS열·문자 span이 원래 Section 13 캐시와 모두 같고, 대체 분석이 형태를 유지한 채 POS 하나만 바꿀 때만 적용한다. 어절 전체 또는 바꿀 형태소가 사용자 사전에 있으면 건너뛴다. 다른 토큰의 형태·순서·span·점수는 바꾸지 않는다. 평가의 도메인 합계가 비음수가 되어도 개별 문장은 회귀할 수 있으며, 기존 기본 모델의 학습 노출과 고정셋의 과거 연구 노출이 있어 새로운 독립 일반화 평가로 해석하지 않는다. 실험 비교는 [연구 이력 #70](research-history.md)을 따른다.
 
-**dual-POS 강제 override** (Section 6, 사전은 단어당 POS 2개만 pack): content_dict가 명사 POS 하나만 가져 동사 읽기가 누락되는 어간을 build에서 secondary POS로 주입. 두 상수 — `RIEUL_DUAL`(ㄹ불규칙 어간, A4 발동용), `HOMOGRAPH_VERB_DUAL`(명사 동형이의에 가린 동사 어간 박/팔/추/개/감치/조이 등 18개). 세 번째로 **`nng_dual.txt`**(데이터 파일, 594개) — 위키 제목 유입으로 **NNP 단독 등재된 일반명사**(대역폭·디코더·쿼리·노드·트래픽)에 NNG를 **동일 freq**로 주입해 trigram이 문맥으로 고르게 한다. 분절은 안 바뀌고 POS만 경쟁하므로 안전한 편이지만 **무차별 확대는 확실히 회귀**한다 — 위키 제목 전량(51,529개 적용)은 v15k −0.88pp(뉴스 −1.92)이고 freq 스케일을 0.1까지 낮춰도 baseline을 못 넘는다(research-history #45). 목록 추가 시 근거는 NIKL NNG 우세이며, 언어명(영어·일본어)·국호·지명은 골드 컨벤션이 NNP라 제외할 것. 네 번째로 `UNIT_NOUN_DUAL`은 더 흔한 읽기에 두 번째 자리를 내준 단위 의존명사를 넣는다. `가지`는 NIKL 2021에서 VX 44%, VV 32%, NNB 23%라 NIKL 규칙이 VX를 두 번째 품사로 골랐고, `1가지`·`두 가지씩`에 NNB 아크가 없었다. 지금은 VX 대신 NNB(10,880)를 넣는다. 보조 용언 `가지고`는 대개 코드북 형태(`가지/VX 고/EC`)로 나오지만, 고정셋에서 VX를 잃은 문장도 있다(research-history #95).
+**dual-POS 강제 override** (Section 6, 사전은 단어당 POS 2개만 pack): content_dict가 명사 POS 하나만 가져 동사 읽기가 누락되는 어간을 build에서 secondary POS로 주입. 두 상수 — `RIEUL_DUAL`(ㄹ불규칙 어간, A4 발동용), `HOMOGRAPH_VERB_DUAL`(명사 동형이의에 가린 동사 어간 박/팔/추/개/감치/조이 등 18개). 세 번째로 **`nng_dual.txt`**(데이터 파일, 594개) — 위키 제목 유입으로 **NNP 단독 등재된 일반명사**(대역폭·디코더·쿼리·노드·트래픽)에 NNG를 **동일 freq**로 주입해 trigram이 문맥으로 고르게 한다. 분절은 안 바뀌고 POS만 경쟁하므로 안전한 편이지만 **무차별 확대는 확실히 회귀**한다 — 위키 제목 전량(51,529개 적용)은 v15k −0.88pp(뉴스 −1.92)이고 freq 스케일을 0.1까지 낮춰도 baseline을 못 넘는다(research-history #45). 목록 추가 시 근거는 NIKL NNG 우세이며, 언어명(영어·일본어)·국호·지명은 골드 컨벤션이 NNP라 제외할 것. 네 번째로 `UNIT_NOUN_DUAL`은 더 흔한 읽기에 두 번째 자리를 내준 단위 의존명사를 넣는다. `가지`는 NIKL 2021에서 VX 44%, VV 32%, NNB 23%라 NIKL 규칙이 VX를 두 번째 품사로 골랐고, `1가지`·`두 가지씩`에 NNB 아크가 없었다. 지금은 VX 대신 NNB(10,880)를 넣는다. 보조 용언 `가지고`는 대개 코드북 형태(`가지/VX 고/EC`)로 나온다. 이 교체로 고정셋에서 나빠진 네 문장 중 세 문장은 후처리 규칙으로 고쳤고 `해가지고`의 `하/VX`는 남았다(research-history #95·#96).
 
 **숫자 + 단위 사전 항목**: `content_dict.txt`에는 숫자와 단위를 한 단어로 적은 항목이 있다. 이 항목이 `SN + 단위` 분석을 가로채면 빌더의 `DIGIT_UNIT_DROPS`에 넣어 FST에서 뺀다(`1가`·`2가`·`3가`·`4가`·`3상`·`5도`, research-history #95). NIKL 2021이 그 어절을 나눠 적는지 먼저 센다. Git 밖 파일을 고치지 않으므로 다시 빌드해도 같은 모델이 나온다. 이전 수정(#91의 NNP 40개, #94의 `3권`)은 `content_dict.txt`에서 직접 지웠다.
 
@@ -49,7 +49,7 @@
 
 **suffix-충돌 제거 오폭 주의**: 빌더는 코드북에 기능형태소 분석이 있는 명사류(REMOVABLE_POS)를 사전에서 제거하는데(배가/NNG가 배+가를 막는 것 방지), **실제 단어가 지워질 수 있다** — 의대/NNG(freq 480)가 코드북 `의/JKG+대/XPN`(freq 1955)에 밀려 삭제돼 `의대 증원`→의+대 과분해(research-history #38). 수동 검토한 `tech_supplement.txt` 등재 단어만 이 제거에서 보호한다. 대량 반입 목록인 `bulk_supplement.tsv`는 같은 예외를 받지 않으므로, 빌드 후 실제 FST에 반영됐는지 확인한다. 저빈도 복합명사 과분해(의상실 freq 3 → 의+상실)도 수동 supplement freq bump(200이면 충분 — 저빈도 비선형 페널티 구간만 벗어나면 됨)로 수리.
 
-**불규칙 활용 증강** (Section 7 코드북, `build_codebook_model.py`): `augment_irregular_conjugations`가 content_dict의 ㅂ/ㄷ/ㅅ/르/ㅡ탈락/ㅎ 어간을 `SUFFIX_COMBOS`(어/었/은/을/으니…) 활용형으로 펼쳐 코드북에 넣는다. ㅂ불규칙 과거(추웠다=춥+었), ㅅ불규칙(`IRREG_SIOT_STEMS`, 저었다=젓+었), ㅡ탈락 과거(아팠다=아프+었, ㅆ-병합)까지 커버. `augment_irregular_honorific`은 ㅂ/ㄷ/ㅅ 어간+존댓말(고우시다=곱+으시+다, 걸으신다=걷+으시, 저으신다=젓+으시)을 어절 단위로 주입 — `augment_honorific`(자음어간 접미사만)이 못 잡는 불규칙 surface prefix 붕괴를 막음. 회귀 가드 `training/test_irregular_restore.py`(과거·존댓말·정칙불변). 정칙 ㅂ(좁다)·계사(이었다)는 과대생성돼도 실텍스트에 없어 무해(v15k 무회귀로 확인).
+**불규칙 활용 증강** (Section 7 코드북, `build_codebook_model.py`): `augment_irregular_conjugations`가 content_dict의 ㅂ/ㄷ/ㅅ/르/ㅡ탈락/ㅎ 어간을 `SUFFIX_COMBOS`(어/었/은/을/으니…) 활용형으로 펼쳐 코드북에 넣는다. ㅂ불규칙 과거(추웠다=춥+었), ㅅ불규칙(`IRREG_SIOT_STEMS`, 저었다=젓+었), ㅡ탈락 과거(아팠다=아프+었, ㅆ-병합)까지 커버. `augment_irregular_honorific`은 ㅂ/ㄷ/ㅅ 어간+존댓말(고우시다=곱+으시+다, 걸으신다=걷+으시, 저으신다=젓+으시)을 어절 단위로 주입 — `augment_honorific`(자음어간 접미사만)이 못 잡는 불규칙 surface prefix 붕괴를 막음. 회귀 가드 `training/test_irregular_restore.py`(과거·존댓말·정칙불변). 정칙 ㅂ(좁다)·계사(이었다)는 과대생성돼도 실텍스트에 없어 무해(v15k 무회귀로 확인). `augment_vowel_honorific`은 모음 어간 뒤 `시+어` 축약 어미(`셔`·`셔서`·`셔요`·`셔야`·`셔도`)를 넣는다. 빈도는 NIKL 2021 어절 수에 3.5를 곱했다. 코드북의 `시면`·`시고` 빈도를 NIKL 2021 어절 수로 나눈 값이다. 같은 함수가 `나` + 어미 23형태(`나실`, `나셨어요`)를 빈도 100으로 넣는다. 사전에서 `나`의 두 품사 자리가 NP·JC라 `나/VV` 아크가 없다. 래티스는 코드북 항목을 단어 안에서도 맞추므로 빈도 1,000과 300에서는 `잘나셨다`가 `잘/MAG 나/VV`로 쪼개졌다. 손으로 적은 축약 표의 `켰`은 `켜+었`이다(NIKL 2021 어간 `켜/VV` 11, `키/VV` 0, research-history #96).
 
 **Section 19 (사다·살다 문맥 분류)**. 정본은 `training/codebook_data/homograph.q8`이다. 12바이트 헤더(bias·scale·특징 수) 다음에 FNV-1a u32 해시와 int8 계수가 해시 순으로 들어간다. Section 19가 없는 기존 GMDL도 읽을 수 있다. 2021년 학습 문서에서 대상 어절을 가리고 좌우 네 어절로 학습했다. [학습 재현](../../training/ambiguity/README.md#section-19) · [평가와 비용](promise-residuals.md)
 
@@ -144,6 +144,8 @@ python3 training/lexicon/replay.py --baseline /tmp/garu-baseline-3229d92.gmdl
 - `training/neural/prepare_data.py`, `training/neural/experiment_all.py` — *(폐기된 CNN 학습용. 현재 분석기는 CNN 미사용 — `research-history.md` 참조)*
 
 ## 이력
+
+- 2026-12-10 이슈 #16 후속으로 `augment_vowel_honorific`(모음 어간 뒤 `셔` 축약 6항목, `나` + 어미 23항목)을 더하고 축약 표의 `켰`을 `켜+었`으로 고쳤다. raw는 Section 7만 622B 늘었다(44,754→44,783패턴). string table은 64,556B 그대로다. 모델 1,511,930B(−703B), SHA-256 `d57c85eba5bf754502b1bd2b08d23af353fef9ca7d74efd4ff934bd1216892c6`.
 
 - 2026-12-10 이슈 #16 수정으로 숫자 + 단위 사전 항목 여섯 개를 빌드 목록 `DIGIT_UNIT_DROPS`로 빼고(`3가`·`4가`는 원래 빈도 하한 아래), `가지`의 두 번째 품사를 VX 대신 NNB로 넣었다(`UNIT_NOUN_DUAL`). `tech_supplement.txt`에 `딩동댕/MAG`를 더했다. `content_dict.txt`는 바꾸지 않았다. raw는 Section 6만 263B 줄었다. 모델 1,512,633B(−150B), SHA-256 `7a1cca4d087c2e2a49fe3e486b83a2848a44643abcbf24710a7b5b64499b7ab3`.
 

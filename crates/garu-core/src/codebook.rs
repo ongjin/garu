@@ -3363,6 +3363,7 @@ impl CodebookAnalyzer {
 
     /// Fix VV/VA → VX for auxiliary verbs after EC (connective endings).
     fn fix_vx(tokens: &mut [Token]) {
+        Self::fix_gajigo_after_ef(tokens);
         for i in 1..tokens.len() {
             let cur_pos = tokens[i].pos;
             if tokens[i - 1].pos != Pos::EC {
@@ -3418,6 +3419,25 @@ impl CodebookAnalyzer {
         }
     }
 
+    /// 아/어 ending one eojeol before 가지고 is the connective of the auxiliary:
+    /// 피곤해 가지고 = 피곤 + 하 + 아/EC + 가지/VX + 고/EC. Before 가지고 NIKL 2021
+    /// has 아/어 EC 1,692 times (가지 VX 1,683) and 아/어 EF once.
+    fn fix_gajigo_after_ef(tokens: &mut [Token]) {
+        for i in 1..tokens.len().saturating_sub(1) {
+            let (prev, cur, next) = (&tokens[i - 1], &tokens[i], &tokens[i + 1]);
+            let connective = prev.pos == Pos::EF && matches!(prev.text.as_str(), "아" | "어")
+                && prev.start != cur.start;
+            let gajigo = cur.text == "가지" && cur.pos == Pos::VV
+                && next.text == "고" && next.start == cur.start && matches!(next.pos, Pos::EC | Pos::EF);
+            if !connective || !gajigo {
+                continue;
+            }
+            tokens[i - 1].pos = Pos::EC;
+            tokens[i].pos = Pos::VX;
+            tokens[i + 1].pos = Pos::EC;
+        }
+    }
+
     /// An eojeol-initial auxiliary verb after a noun, a case particle or an adverb
     /// is the main verb: 사과 2개 주세요 = … + 주/VV + 세요. The auxiliary needs a
     /// connective before it (도와 주세요), but the codebook stores surfaces such as
@@ -3444,6 +3464,9 @@ impl CodebookAnalyzer {
             let main = match prev.pos {
                 Pos::NNG | Pos::NNP | Pos::NNB | Pos::NR | Pos::NP | Pos::JKS | Pos::JKO
                 | Pos::JKB | Pos::MAG | Pos::SN | Pos::IC | Pos::MM | Pos::SL | Pos::SH => true,
+                // -게 takes the auxiliary 하다 only (크게 오는 = 오/VV). After 게/EC
+                // NIKL 2021 has the other stems VV 1,046 times and VX 14 times.
+                Pos::EC => prev.text == "게" && tokens[i].text != "하",
                 Pos::JX => last_word(tokens, p).is_some_and(|h| tokens[h].start == prev.start
                     && matches!(tokens[h].pos, Pos::NNG | Pos::NNP | Pos::NNB | Pos::NR | Pos::NP
                         | Pos::SN | Pos::SL | Pos::SH | Pos::XSN | Pos::JKB | Pos::MAG)),
@@ -3479,7 +3502,7 @@ impl CodebookAnalyzer {
         // Numeral classifiers → NNB after a numeral (SN 숫자 / NR 수사 / 수관형사).
         // Gold: these forms are ≥90% NNB after a numeral (년 117/117, 원 49/49,
         // 시 18/18, 권 4/4; 도 in NIKL 2021 189 : NNG 10 after digits, 8 of the
-        // NNG 서해 5도, and 102 : 0 after numeral words).
+        // NNG 서해 5도, and 102 : 1 after numeral words, the NNG 여러 도·도·부·현).
         // Ambiguous forms (대·점·세·조·시간) are excluded.
         // Numeral 수관형사 must be an actual numeral word, not a generic MM (새/그/각).
         const NNB_AFTER_NUM: &[&str] = &[
@@ -3868,6 +3891,27 @@ impl CodebookAnalyzer {
         }
     }
 
+    /// The counter 가지 follows a number (세 가지, 3가지, 몇 가지). An eojeol-initial
+    /// 가지/NNB after anything else is the noun: 올리브 가지를 = 가지/NNG. NIKL 2021
+    /// has 가지/NNB 1,654 times: after a determiner (1,351), a number (154), a
+    /// numeral (139), 여/XSN (200여 가지, 8) or a masked word (2). An output rule,
+    /// so `fix_han_standalone_mm` has already turned 하/VV + ㄴ/ETM into 한/MM.
+    fn fix_counter_gaji(tokens: &mut [Token]) {
+        for i in 0..tokens.len() {
+            if tokens[i].text != "가지" || tokens[i].pos != Pos::NNB {
+                continue;
+            }
+            if i > 0 && tokens[i - 1].start == tokens[i].start {
+                continue;
+            }
+            let counted = last_word(tokens, i)
+                .is_some_and(|p| matches!(tokens[p].pos, Pos::SN | Pos::NR | Pos::MM | Pos::XSN));
+            if !counted {
+                tokens[i].pos = Pos::NNG;
+            }
+        }
+    }
+
     /// Promote a stand-alone `한` eojeol that was decomposed as `하/(VV|VX|XSV)`
     /// + `ㄴ/ETM` to the determiner `한/MM` when followed by a noun. Reaches
     /// cases like `노래 한 곡`, `한 명`, `한 대` without disturbing legitimate
@@ -4024,7 +4068,7 @@ impl CodebookAnalyzer {
             }
             // So does a particle, 짜리 or 씩 after 도 in the number's eojeol
             // (5도만, 800도까지): the particle 도 ends its eojeol, and NIKL 2021
-            // tags 도 there NNB 90 times, JX never.
+            // tags 도 there NNB 94 times and NNG 4 (서해 5도를), JX never.
             let counter_tail = i + 2 < tokens.len()
                 && tokens[i + 1].pos == Pos::JX && tokens[i + 1].text == "도"
                 && tokens[i].start == tokens[i + 1].start
@@ -4045,6 +4089,20 @@ impl CodebookAnalyzer {
                 tokens.splice((i + 1)..=(i + 1),
                     analysis.map(|(text, pos)| Token { text: text.to_string(), pos, start, end, score: None }));
                 i += 4;
+                continue;
+            }
+            // An eojeol-final 도로 after a number is the unit and 로: 20도로 오르겠다 =
+            // 20 + 도/NNB + 로/JKB. NIKL 2021 has 18 such eojeols, all tagged so.
+            // Road names go on (1100도로는, 5·16도로교차로).
+            if i + 1 < tokens.len() && tokens[i + 1].pos == Pos::NNG && tokens[i + 1].text == "도로"
+                && tokens[i].start == tokens[i + 1].start
+                && tokens[i + 2..].iter().take_while(|t| t.start == tokens[i + 1].start)
+                    .all(|t| is_symbol(t.pos))
+            {
+                let (start, end) = (tokens[i + 1].start, tokens[i + 1].end);
+                tokens[i + 1] = Token { text: "도".to_string(), pos: Pos::NNB, start, end, score: None };
+                tokens.insert(i + 2, Token { text: "로".to_string(), pos: Pos::JKB, start, end, score: None });
+                i += 3;
                 continue;
             }
             i += 1;
@@ -4194,11 +4252,13 @@ impl CodebookAnalyzer {
         Self::fix_joined_hour(text, tokens);
         Self::fix_name_suffix_i(tokens);
         Self::fix_bare_degree(tokens, || self.register(text));
+        Self::fix_counter_gaji(tokens);
         Self::fix_initial_ramen(text, tokens);
         Self::fix_final_iya(tokens);
         Self::fix_noun_yeot(tokens);
         Self::fix_eonje_copula(tokens);
         Self::fix_mwo_exist(tokens);
+        Self::fix_dae_bo(tokens);
         Self::fix_off_verb(tokens);
         Self::fix_owner_kkeo(tokens);
         Self::fix_go_rae(tokens);
@@ -4456,9 +4516,10 @@ impl CodebookAnalyzer {
 
     /// An eojeol cannot begin with an ending, so 라면 there is the noodle:
     /// 라면은 = 라면/NNG + 은/JX, not 라면/EC + 은/JX or a copula with no noun
-    /// before it (이/VCP + 라면/EC). NIKL 2021 tags every eojeol-initial 라면 NNG
-    /// (86 times). The ending after a noun (학생이라면) keeps its analysis; a
-    /// dictionary 라면/NNG would take that one too (축구선수라면).
+    /// before it (이/VCP + 라면/EC). NIKL 2021 tags eojeol-initial 라면 NNG 86
+    /// times and NA (unanalysable) once, never as an ending. The ending after a
+    /// noun (학생이라면) keeps its analysis; a dictionary 라면/NNG would take that
+    /// one too (축구선수라면).
     fn fix_initial_ramen(text: &str, tokens: &mut Vec<Token>) {
         let is_ending = |t: &Token| t.text == "라면" && matches!(t.pos, Pos::EC | Pos::EF);
         if !tokens.iter().any(is_ending) {
@@ -4500,8 +4561,34 @@ impl CodebookAnalyzer {
         }
     }
 
+    /// 하나·둘·셋·넷 take no counter (한 대, 두 대), so 대 after them before 보다
+    /// is the verb: 하나 대 봐 = 하나/NR + 대/VV + 어/EC + 보/VX + 아/EF. After these
+    /// stand-alone numerals NIKL 2021 has the dependent nouns 중 (44), 간 (2), 내
+    /// and 때문 (1 each), never 대.
+    fn fix_dae_bo(tokens: &mut Vec<Token>) {
+        let mut i = 1;
+        while i + 1 < tokens.len() {
+            let (prev, cur, next) = (&tokens[i - 1], &tokens[i], &tokens[i + 1]);
+            let numeral = prev.pos == Pos::NR && matches!(prev.text.as_str(), "하나" | "둘" | "셋" | "넷")
+                && prev.start != cur.start;
+            let bare_dae = cur.text == "대" && cur.pos == Pos::NNB && next.start != cur.start;
+            let see = next.text == "보" && matches!(next.pos, Pos::VV | Pos::VX)
+                && tokens[i + 2..].iter().take_while(|t| t.start == next.start)
+                    .all(|t| matches!(t.pos, Pos::EP | Pos::EF | Pos::EC | Pos::SF) || t.text == "요");
+            if !numeral || !bare_dae || !see {
+                i += 1;
+                continue;
+            }
+            let (start, end) = (cur.start, cur.end);
+            tokens[i].pos = Pos::VV;
+            tokens[i + 1].pos = Pos::VX;
+            tokens.insert(i + 1, Token { text: "어".to_string(), pos: Pos::EC, start, end, score: None });
+            i += 3;
+        }
+    }
+
     /// 뭐 before a finite 있다 asks what there is: 공휴일 뭐 있어 = … 뭐/NP + 있/VA + 어.
-    /// NIKL 2021 tags such a 뭐 NP 15 times and IC 3 times. Before a connective
+    /// NIKL 2021 tags such a 뭐 NP 15 times and IC 6 times. Before a connective
     /// or adnominal 있다 the filler 뭐 is as common (그것은 뭐 있을 수 없다).
     fn fix_mwo_exist(tokens: &mut [Token]) {
         if !tokens.iter().any(|t| t.text == "뭐" && t.pos == Pos::IC) {
@@ -7082,6 +7169,57 @@ mod tests {
         let mut tokens = vec![tok("5", Pos::SN, 0, 2), tok("도", Pos::JX, 0, 2), tok("만", Pos::JX, 3, 4)];
         CodebookAnalyzer::fix_sn_counter_copula(&mut tokens);
         assert_eq!(tokens[1].pos, Pos::JX);
+
+        // 어절 끝 도로는 단위 + 로다(20도로, 30도로,). 도로 이름은 그대로 둔다.
+        let mut tokens = vec![tok("20", Pos::SN, 0, 4), tok("도로", Pos::NNG, 0, 4), tok("어제", Pos::NNG, 5, 7)];
+        CodebookAnalyzer::fix_sn_counter_copula(&mut tokens);
+        assert_eq!(analysis(&tokens), [("20", Pos::SN), ("도", Pos::NNB), ("로", Pos::JKB), ("어제", Pos::NNG)]);
+        let mut tokens = vec![tok("30", Pos::SN, 0, 5), tok("도로", Pos::NNG, 0, 5), tok(",", Pos::SP, 0, 5)];
+        CodebookAnalyzer::fix_sn_counter_copula(&mut tokens);
+        assert_eq!(analysis(&tokens), [("30", Pos::SN), ("도", Pos::NNB), ("로", Pos::JKB), (",", Pos::SP)]);
+        let mut tokens = vec![tok("16", Pos::SN, 0, 7), tok("도로", Pos::NNG, 0, 7), tok("교차로", Pos::NNG, 0, 7)];
+        let before = owned(&tokens);
+        CodebookAnalyzer::fix_sn_counter_copula(&mut tokens);
+        assert_eq!(owned(&tokens), before);
+    }
+
+    #[test]
+    fn gajigo_after_final_ending() {
+        // 다음 어절의 가지고 앞 아/어는 보조 용언을 잇는 연결어미다(피곤해 가지고).
+        let mut tokens = vec![
+            tok("피곤", Pos::NNG, 0, 3), tok("하", Pos::XSA, 0, 3), tok("아", Pos::EF, 0, 3),
+            tok("가지", Pos::VV, 4, 7), tok("고", Pos::EC, 4, 7),
+        ];
+        CodebookAnalyzer::fix_gajigo_after_ef(&mut tokens);
+        assert_eq!(analysis(&tokens), [
+            ("피곤", Pos::NNG), ("하", Pos::XSA), ("아", Pos::EC), ("가지", Pos::VX), ("고", Pos::EC),
+        ]);
+
+        // 문장부호로 끝난 문장 뒤의 가지고는 본용언이다(피곤해. 가지고 와).
+        let mut tokens = vec![
+            tok("피곤", Pos::NNG, 0, 4), tok("하", Pos::XSA, 0, 4), tok("아", Pos::EF, 0, 4), tok(".", Pos::SF, 0, 4),
+            tok("가지", Pos::VV, 5, 8), tok("고", Pos::EC, 5, 8),
+        ];
+        let before = owned(&tokens);
+        CodebookAnalyzer::fix_gajigo_after_ef(&mut tokens);
+        assert_eq!(owned(&tokens), before);
+    }
+
+    #[test]
+    fn vx_after_ge_is_main_verb() {
+        // -게 뒤 어절 첫 보조 용언은 본용언이다(재밌게 봤다). -게 하다의 하는 그대로 둔다.
+        let mut tokens = vec![
+            tok("재밌", Pos::VA, 0, 3), tok("게", Pos::EC, 0, 3),
+            tok("보", Pos::VX, 4, 6), tok("았", Pos::EP, 4, 6), tok("다", Pos::EF, 4, 6),
+        ];
+        CodebookAnalyzer::fix_vx_main(&mut tokens);
+        assert_eq!(tokens[2].pos, Pos::VV);
+
+        let mut tokens = vec![
+            tok("웃", Pos::VV, 0, 2), tok("게", Pos::EC, 0, 2), tok("하", Pos::VX, 3, 4), tok("아", Pos::EF, 3, 4),
+        ];
+        CodebookAnalyzer::fix_vx_main(&mut tokens);
+        assert_eq!(tokens[2].pos, Pos::VX);
     }
 
     #[test]
@@ -7154,5 +7292,40 @@ mod tests {
         ];
         CodebookAnalyzer::fix_mwo_exist(&mut tokens);
         assert_eq!(tokens[0].pos, Pos::IC);
+    }
+
+    #[test]
+    fn output_rules_counter_gaji() {
+        // 수 계열 뒤가 아닌 어절 첫 가지/NNB는 나뭇가지다(소나무 가지 위에).
+        let mut tokens = vec![tok("소나무", Pos::NNG, 0, 3), tok("가지", Pos::NNB, 4, 6), tok("위", Pos::NNG, 7, 9)];
+        CodebookAnalyzer::fix_counter_gaji(&mut tokens);
+        assert_eq!(tokens[1].pos, Pos::NNG);
+
+        // 관형사 뒤(한 가지)와 어절 안(열세가지)의 가지는 그대로 둔다.
+        let mut tokens = vec![
+            tok("한", Pos::MM, 0, 1), tok("가지", Pos::NNB, 2, 4),
+            tok("열세", Pos::NNG, 5, 9), tok("가지", Pos::NNB, 5, 9),
+        ];
+        let before = owned(&tokens);
+        CodebookAnalyzer::fix_counter_gaji(&mut tokens);
+        assert_eq!(owned(&tokens), before);
+    }
+
+    #[test]
+    fn output_rules_dae_bo() {
+        // 하나·둘·셋·넷 뒤 대는 단위가 아니다: 하나 대 봐 = 대/VV + 어/EC + 보/VX.
+        let mut tokens = vec![
+            tok("하나", Pos::NR, 0, 2), tok("대", Pos::NNB, 3, 4), tok("보", Pos::VV, 5, 6), tok("아", Pos::EF, 5, 6),
+        ];
+        CodebookAnalyzer::fix_dae_bo(&mut tokens);
+        assert_eq!(analysis(&tokens), [
+            ("하나", Pos::NR), ("대", Pos::VV), ("어", Pos::EC), ("보", Pos::VX), ("아", Pos::EF),
+        ]);
+
+        // 대 뒤가 보다가 아니면 그대로 둔다(하나 대 둘).
+        let mut tokens = vec![tok("하나", Pos::NR, 0, 2), tok("대", Pos::NNB, 3, 4), tok("둘", Pos::NR, 5, 6)];
+        let before = owned(&tokens);
+        CodebookAnalyzer::fix_dae_bo(&mut tokens);
+        assert_eq!(owned(&tokens), before);
     }
 }

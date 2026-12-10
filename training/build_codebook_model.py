@@ -807,7 +807,7 @@ def augment_contractions(codebook: dict) -> dict:
         "렸": [[["리", "VV"], ["었", "EP"]], 100],
         "몄": [[["미", "VV"], ["었", "EP"]], 100],
         "텄": [[["터", "VV"], ["었", "EP"]], 100],
-        "켰": [[["키", "VV"], ["었", "EP"]], 500],
+        "켰": [[["켜", "VV"], ["었", "EP"]], 500],    # 켜+었; NIKL 2021 stem 켜/VV 11, 키/VV 0 (issue #16)
         "빴": [[["빠", "VV"], ["았", "EP"]], 100],
         "꼈": [[["끼", "VV"], ["었", "EP"]], 100],
         "팠": [[["파", "VV"], ["았", "EP"]], 100],
@@ -1167,6 +1167,75 @@ def augment_honorific(codebook: dict) -> dict:
     return codebook
 
 
+def augment_vowel_honorific(codebook: dict) -> dict:
+    """Add vowel-stem honorific 셔 contractions (issue #16 follow-up).
+
+    After a vowel stem 시/EP + 어 contracts to 셔: 아프셔서 = 아프 + 시/EP + 어서/EC.
+    The suffix codebook keeps only surfaces that spell out their morphemes, so
+    these were missing; the eojeol collapsed to one NNG (아프셔서, 만지셔서) or
+    셔 read as 시다 (친절하셔 → 시/VA 어/EC). 셨 (A3v), 신·실 (A3) and 세요
+    already resolve.
+    """
+    EP = ["시", "EP"]
+    # Frequencies are NIKL 2021 eojeol counts × 3.5, the ratio of the codebook's
+    # 시면 (3,663) and 시고 (3,268) to their NIKL 2021 counts (1,111 and 877).
+    HONORIFIC = {
+        "셔": [([EP, ["어", "EC"]], 250), ([EP, ["어", "EF"]], 150)],
+        "셔서": [([EP, ["어서", "EC"]], 900)],
+        "셔요": [([EP, ["어요", "EF"]], 75)],
+        "셔야": [([EP, ["어야", "EC"]], 750)],
+        "셔도": [([EP, ["어도", "EC"]], 1150)],
+    }
+    added = 0
+    for surface, analyses in HONORIFIC.items():
+        entries = codebook.setdefault(surface, [])
+        for morphs, freq in analyses:
+            if any(e["morphemes"] == morphs for e in entries):
+                continue
+            entries.append({"morphemes": [list(m) for m in morphs], "freq": freq})
+            added += 1
+    # 나다 has no VV slot in the dictionary (나 keeps NP and JC there), so its
+    # honorific eojeols carry the stem too: 생각이 나실 = 나/VV + 시/EP + ㄹ/ETM,
+    # not 나시/NNP + ㄹ/ETM or 나/VV + 아/EC + 시/EP. 나신 is left out (裸身).
+    # The lattice also matches these entries inside a word. At frequency 1,000
+    # they split compound stems (기억나시죠 → 기억/NNG + 나/VV, 잘나셨다 → 잘/MAG
+    # + 나/VV), at 300 still 잘나셨다; at 100 the stand-alone forms still win.
+    TAILS = {
+        "시다": [EP, ["다", "EF"]],
+        "신다": [EP, ["ㄴ다", "EF"]],
+        "실": [EP, ["ㄹ", "ETM"]],
+        "시는": [EP, ["는", "ETM"]],
+        "시면": [EP, ["면", "EC"]],
+        "시고": [EP, ["고", "EC"]],
+        "시니까": [EP, ["니까", "EC"]],
+        "시는데": [EP, ["는데", "EC"]],
+        "시죠": [EP, ["죠", "EF"]],
+        "시나요": [EP, ["나요", "EF"]],
+        "셔": [EP, ["어", "EF"]],
+        "셔서": [EP, ["어서", "EC"]],
+        "셔도": [EP, ["어도", "EC"]],
+        "셔야": [EP, ["어야", "EC"]],
+        "세요": [["세요", "EF"]],
+        "십니다": [EP, ["ㅂ니다", "EF"]],
+        "셨다": [EP, ["었", "EP"], ["다", "EF"]],
+        "셨어": [EP, ["었", "EP"], ["어", "EF"]],
+        "셨어요": [EP, ["었", "EP"], ["어요", "EF"]],
+        "셨습니다": [EP, ["었", "EP"], ["습니다", "EF"]],
+        "셨고": [EP, ["었", "EP"], ["고", "EC"]],
+        "셨는데": [EP, ["었", "EP"], ["는데", "EC"]],
+        "셨던": [EP, ["었", "EP"], ["던", "ETM"]],
+    }
+    for tail, morphs in TAILS.items():
+        analysis = [["나", "VV"], *morphs]
+        entries = codebook.setdefault("나" + tail, [])
+        if any(e["morphemes"] == analysis for e in entries):
+            continue
+        entries.append({"morphemes": analysis, "freq": 100})
+        added += 1
+    print(f"  Honorific 셔 augmentation: {added} entries added")
+    return codebook
+
+
 def augment_irregular_honorific(codebook: dict, content_dict_path: Path) -> dict:
     """불규칙 어간(ㅂ/ㄷ/ㅅ) + 으시- 존댓말 어절을 복원형으로 주입.
 
@@ -1275,6 +1344,9 @@ def build_suffix_codebook(codebook_path: Path, min_freq: int = MIN_SUFFIX_FREQ) 
 
     # Add irregular-stem honorific forms (고우시다=곱+으시+다, 걸으신다, 저으시다 …)
     codebook = augment_irregular_honorific(codebook, content_dict_path)
+
+    # Add vowel-stem honorific 셔 contractions (아프셔서, 친절하셔 …)
+    codebook = augment_vowel_honorific(codebook)
 
     # Count total entries before filtering
     total_before = sum(len(analyses) for analyses in codebook.values())

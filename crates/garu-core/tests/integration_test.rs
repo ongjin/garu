@@ -1958,3 +1958,73 @@ fn issue16_legacy_promise_endings() {
         ("2", SN), ("분", NNB), ("뒤", NNG), ("부터", JX), ("지키", VV), ("ㄹ게요", EF), (".", SF),
     ]);
 }
+
+#[test]
+fn issue16_followup_cases() {
+    // 이슈 #16 후속: 나다의 높임형, 하나 대 봐, 부호 없는 켰어요, 모음 어간 뒤 셔,
+    // 수 뒤 도로, 가지의 두 번째 품사를 NNB로 바꾸며 나빠진 문장(연구 이력 #96).
+    use Pos::{EC, EF, EP, ETM, JKB, JKO, JKS, JX, MAG, MM, NNB, NNG, NR, SF, SN, VA, VV, VX, XSA, XSN};
+    let analyzer = load_analyzer();
+    assert_analysis(&analyzer, "옛날 생각이 나실 것 같아요", &[
+        ("옛날", NNG), ("생각", NNG), ("이", JKS), ("나", VV), ("시", EP), ("ㄹ", ETM),
+        ("것", NNB), ("같", VA), ("아요", EF),
+    ]);
+    assert_analysis(&analyzer, "화가 나셨어요", &[
+        ("화", NNG), ("가", JKS), ("나", VV), ("시", EP), ("었", EP), ("어요", EF),
+    ]);
+    assert_analysis(&analyzer, "하나 대 봐", &[("하나", NR), ("대", VV), ("어", EC), ("보", VX), ("아", EF)]);
+    assert_analysis(&analyzer, "방범모드를 켰어요 2분 뒤부터 집을 지킬게요", &[
+        ("방범", NNG), ("모드", NNG), ("를", JKO), ("켜", VV), ("었", EP), ("어요", EF),
+        ("2", SN), ("분", NNB), ("뒤", NNG), ("부터", JX), ("집", NNG), ("을", JKO),
+        ("지키", VV), ("ㄹ게", EF), ("요", JX),
+    ]);
+    assert_analysis(&analyzer, "몸이 아프셔서 못 나오셨어요", &[
+        ("몸", NNG), ("이", JKS), ("아프", VA), ("시", EP), ("어서", EC), ("못", MAG),
+        ("나오", VV), ("시", EP), ("었", EP), ("어요", EF),
+    ]);
+    assert_analysis(&analyzer, "선생님은 굉장히 친절하셔", &[
+        ("선생", NNG), ("님", XSN), ("은", JX), ("굉장히", MAG), ("친절", NNG), ("하", XSA),
+        ("시", EP), ("어", EF),
+    ]);
+    assert_analysis(&analyzer, "낮 최고기온은 20도로 어제보다 높다.", &[
+        ("낮", NNG), ("최고", NNG), ("기온", NNG), ("은", JX), ("20", SN), ("도", NNB), ("로", JKB),
+        ("어제", NNG), ("보다", JKB), ("높", VA), ("다", EF), (".", SF),
+    ]);
+    assert_analysis(&analyzer, "잠을 못 자서 피곤해 가지고.", &[
+        ("잠", NNG), ("을", JKO), ("못", MAG), ("자", VV), ("아서", EC), ("피곤", NNG), ("하", XSA),
+        ("아", EC), ("가지", VX), ("고", EC), (".", SF),
+    ]);
+    assert_analysis(&analyzer, "소나무 가지 위에 새가 앉았다.", &[
+        ("소나무", NNG), ("가지", NNG), ("위", NNG), ("에", JKB), ("새", NNG), ("가", JKS),
+        ("앉", VV), ("았", EP), ("다", EF), (".", SF),
+    ]);
+    assert_analysis(&analyzer, "그 드라마 진짜 재밌게 봤는데요", &[
+        ("그", MM), ("드라마", NNG), ("진짜", MAG), ("재밌", VA), ("게", EC), ("보", VV),
+        ("았", EP), ("는데", EC), ("요", JX),
+    ]);
+}
+
+#[test]
+fn issue16_followup_keeps_other_readings() {
+    // 나 + 높임 어미 항목은 복합 어간을 쪼개지 않는다. 도로 이름, 단위 대,
+    // 수 뒤 가지도 그대로다.
+    use Pos::{EC, EF, EP, JKB, JKO, JKS, JX, MAG, MM, NNB, NNG, NR, SF, SN, SP, VV, VX};
+    let analyzer = load_analyzer();
+    assert_analysis(&analyzer, "그 일이 기억나시죠?", &[
+        ("그", MM), ("일", NNG), ("이", JKS), ("기억나", VV), ("시", EP), ("죠", EF), ("?", SF),
+    ]);
+    assert_analysis(&analyzer, "잘나셨다 정말", &[
+        ("잘나", VV), ("시", EP), ("었", EP), ("다", EF), ("정말", MAG),
+    ]);
+    assert_analysis(&analyzer, "5·16도로교차로에서 만났다.", &[
+        ("5", SN), ("·", SP), ("16", SN), ("도로", NNG), ("교차로", NNG), ("에서", JKB),
+        ("만나", VV), ("았", EP), ("다", EF), (".", SF),
+    ]);
+    assert_analysis(&analyzer, "하나 대 둘", &[("하나", NR), ("대", NNB), ("둘", NR)]);
+    assert_analysis(&analyzer, "손을 대 봐", &[
+        ("손", NNG), ("을", JKO), ("대", VV), ("어", EC), ("보", VX), ("아", EF),
+    ]);
+    assert_analysis(&analyzer, "한 가지만 물어볼게", &[
+        ("한", MM), ("가지", NNB), ("만", JX), ("물어보", VV), ("ㄹ게", EF),
+    ]);
+}
