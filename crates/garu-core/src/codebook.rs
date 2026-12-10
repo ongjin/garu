@@ -239,6 +239,19 @@ fn is_symbol(pos: Pos) -> bool {
     matches!(pos, Pos::SF | Pos::SP | Pos::SS | Pos::SE | Pos::SO | Pos::SW)
 }
 
+/// Counters that NIKL 2021 writes as number + counter/NNB + 이/VCP.
+const COUNTERS: &[&str] = &[
+    "명", "위", "년", "원", "개", "세", "일", "살", "점", "분", "대", "월", "건", "호",
+    "달러", "주년", "개월", "시", "가지", "시간", "개국", "번", "패", "회", "도", "개사",
+    "등", "석", "범", "돌", "권", "편", "야드", "주기", "채", "차전", "조", "부작", "승",
+    "선", "엔", "초", "장", "쪽", "기", "마리", "톤", "발", "군데", "층", "병", "잔", "곡",
+    "배", "벌", "켤레", "주",
+];
+
+fn vowel_final(word: &str) -> bool {
+    word.chars().last().and_then(decompose_hangul).is_some_and(|(_, _, jong)| jong == 0)
+}
+
 /// Index of the last non-symbol token before `end`.
 fn last_word(tokens: &[Token], end: usize) -> Option<usize> {
     tokens[..end].iter().rposition(|t| !is_symbol(t.pos))
@@ -4267,6 +4280,13 @@ impl CodebookAnalyzer {
         Self::fix_joined_gaya(tokens);
         Self::fix_give_verb(tokens);
         Self::fix_bare_stem(tokens, || self.register(text));
+        // After the rules that reread a noun as a stem (주시/NNG + 겠 = 주 + 시)
+        Self::fix_counter_copula(tokens);
+        Self::fix_hidden_copula(tokens);
+        Self::fix_initial_si(tokens);
+        Self::fix_ec_before_ep(tokens);
+        Self::fix_ji_malda(tokens);
+        Self::fix_busi(tokens);
         Self::fix_polite_yo(tokens);
     }
 
@@ -4558,6 +4578,194 @@ impl CodebookAnalyzer {
             if before_copula {
                 tokens[i - 1].pos = Pos::NP;
             }
+        }
+    }
+
+    /// Number + counter + copula that the lattice joined into one word or split
+    /// without the copula: 6위인 = 위인/NNG, 9도면 = 도면/NNG, 3분일 = 분/NNB +
+    /// 일/NNG, 1개였을 = 개이/VV, 4시면 = 시/NNB + 면/EC, 3명이란 = 이란/NNP,
+    /// 13살이어서 = 이어서/MAG, 2653건이었다 = 거/NNB + ㄴ/JX + 이/VCP. NIKL 2021
+    /// writes all of these as counter/NNB + 이/VCP + ending, and none of the
+    /// joined nouns (위인, 살인, 도면, 명일) directly follows a number there.
+    fn fix_counter_copula(tokens: &mut Vec<Token>) {
+        let mut i = 1;
+        while i < tokens.len() {
+            let same = |a: &Token, b: &Token| a.start == b.start;
+            let last_core = |k: usize| tokens[k + 1..].iter().take_while(|t| t.start == tokens[k].start)
+                .all(|t| is_symbol(t.pos));
+            let prev_sn = tokens[i - 1].pos == Pos::SN && same(&tokens[i - 1], &tokens[i]);
+            if !prev_sn {
+                i += 1;
+                continue;
+            }
+            let t = tokens[i].clone();
+            // 6위인 = 위인/NNG, 9도면 = 도면/NNG
+            if matches!(t.pos, Pos::NNG | Pos::NNP) && last_core(i) {
+                let split = ["인", "일", "면"].iter().find_map(|r| {
+                    let c = t.text.strip_suffix(r)?;
+                    let ok = COUNTERS.contains(&c) && (*r != "면" || vowel_final(c)) && !(*r == "일" && c == "주");
+                    ok.then_some((c.to_string(), *r))
+                });
+                if let Some((c, r)) = split {
+                    let ending = match r { "인" => ("ㄴ", Pos::ETM), "일" => ("ㄹ", Pos::ETM), _ => ("면", Pos::EC) };
+                    replace_tokens(tokens, i..i + 1, &[(c.as_str(), Pos::NNB), ("이", Pos::VCP), ending]);
+                    i += 3;
+                    continue;
+                }
+            }
+            // 1개였을 = 개이/VV
+            if matches!(t.pos, Pos::VV | Pos::VA) {
+                if let Some(c) = t.text.strip_suffix('이').filter(|c| COUNTERS.contains(c)) {
+                    let c = c.to_string();
+                    replace_tokens(tokens, i..i + 1, &[(c.as_str(), Pos::NNB), ("이", Pos::VCP)]);
+                    i += 2;
+                    continue;
+                }
+            }
+            // 2653건이었다 = 거/NNB ㄴ/JX 이/VCP
+            if t.text == "거" && t.pos == Pos::NNB && i + 2 < tokens.len()
+                && tokens[i + 1].text == "ㄴ" && tokens[i + 1].pos == Pos::JX && same(&t, &tokens[i + 1])
+                && tokens[i + 2].pos == Pos::VCP && same(&t, &tokens[i + 2])
+            {
+                replace_tokens(tokens, i..i + 2, &[("건", Pos::NNB)]);
+                i += 1;
+                continue;
+            }
+            if t.pos == Pos::NNB && i + 1 < tokens.len() && same(&t, &tokens[i + 1]) {
+                let n = &tokens[i + 1];
+                // 4시면 = 시/NNB 면/EC
+                if matches!(n.pos, Pos::EC | Pos::EF | Pos::ETM | Pos::EP | Pos::ETN)
+                    && COUNTERS.contains(&t.text.as_str()) && vowel_final(&t.text)
+                {
+                    let (start, end) = (n.start, n.end);
+                    tokens.insert(i + 1, Token { text: "이".to_string(), pos: Pos::VCP, start, end, score: None });
+                    i += 2;
+                    continue;
+                }
+                // 3분일 = 분/NNB 일/NNG
+                if n.text == "일" && matches!(n.pos, Pos::NNG | Pos::NNB) && t.text != "주" && last_core(i + 1) {
+                    replace_tokens(tokens, i + 1..i + 2, &[("이", Pos::VCP), ("ㄹ", Pos::ETM)]);
+                    i += 3;
+                    continue;
+                }
+                // 3명이란 = 이란/NNP, 13살이어서 = 이어서/MAG
+                let parts: Option<&[(&str, Pos)]> = match (n.text.as_str(), n.pos) {
+                    ("이란", Pos::NNP | Pos::NNG) => Some(&[("이", Pos::VCP), ("란", Pos::ETM)]),
+                    ("이어서", Pos::MAG) => Some(&[("이", Pos::VCP), ("어서", Pos::EC)]),
+                    _ => None,
+                };
+                if let Some(parts) = parts {
+                    replace_tokens(tokens, i + 1..i + 2, parts);
+                    i += 1 + parts.len();
+                    continue;
+                }
+            }
+            i += 1;
+        }
+    }
+
+    /// A vowel-final noun cannot take an ending directly, so the copula was
+    /// contracted away: 노랜데 = 노래 + 이/VCP + ㄴ데, 교수셔서 = 교수 + 이/VCP +
+    /// 시/EP + 어서. ENDINGS are those whose predicted noun + ending pairs have
+    /// the copula in at least 84% of NIKL 2021 references (n >= 15, lowest
+    /// 겠/EP 55/65); 었/EP (14/177), 고/EC (18/75), 면/EC (10/24) and ㄴ/ETM
+    /// (18/46) mostly come from a misread stem instead. 시/EP after a noun of two
+    /// or more syllables has the copula in 54 of 68; 13 of the other 14 are verb
+    /// stems read as nouns (지지시고), which were wrong before the insert as well.
+    fn fix_hidden_copula(tokens: &mut Vec<Token>) {
+        const ENDINGS: &[(&str, Pos)] = &[
+            ("ㅂ니다", Pos::EF), ("ㄴ데", Pos::EC), ("ㄴ데", Pos::EF), ("ㄴ가", Pos::EF),
+            ("잖아요", Pos::EF), ("거든요", Pos::EF), ("거든", Pos::EF), ("다", Pos::EF),
+            ("겠", Pos::EP), ("ㅂ니까", Pos::EF), ("지만", Pos::EC), ("래는", Pos::ETM),
+            ("냐면", Pos::EC), ("구나", Pos::EF), ("ㄴ지", Pos::EF), ("ㄴ지", Pos::EC),
+            ("더라고", Pos::EF),
+        ];
+
+        let mut i = 1;
+        while i < tokens.len() {
+            let noun = matches!(tokens[i - 1].pos, Pos::NNG | Pos::NNP | Pos::NNB | Pos::NP | Pos::NR | Pos::XSN);
+            let honorific = tokens[i].text == "시" && tokens[i].pos == Pos::EP
+                && tokens[i - 1].text.chars().count() >= 2;
+            let ending = ENDINGS.contains(&(tokens[i].text.as_str(), tokens[i].pos)) || honorific;
+            if noun && ending && tokens[i - 1].start == tokens[i].start && vowel_final(&tokens[i - 1].text) {
+                let (start, end) = (tokens[i].start, tokens[i].end);
+                tokens.insert(i, Token { text: "이".to_string(), pos: Pos::VCP, start, end, score: None });
+                i += 2;
+                continue;
+            }
+            i += 1;
+        }
+    }
+
+    /// An eojeol cannot begin with 시/EP. Before an 어 ending it is 시다 (sour):
+    /// 레몬이 셔서 = 시/VA + 어서, and a copula ending the previous eojeol
+    /// without an ending of its own was the subject particle 이/JKS.
+    fn fix_initial_si(tokens: &mut [Token]) {
+        for i in 0..tokens.len().saturating_sub(1) {
+            let initial = i == 0 || tokens[i - 1].start != tokens[i].start;
+            let si = tokens[i].text == "시" && tokens[i].pos == Pos::EP;
+            let ending = matches!(tokens[i + 1].pos, Pos::EC | Pos::EF | Pos::EP | Pos::ETM)
+                && tokens[i + 1].start == tokens[i].start
+                && tokens[i + 1].text.starts_with('어');
+            if !(initial && si && ending) {
+                continue;
+            }
+            tokens[i].pos = Pos::VA;
+            if let Some(p) = i.checked_sub(1).filter(|&p| tokens[p].text == "이" && tokens[p].pos == Pos::VCP) {
+                tokens[p].pos = Pos::JKS;
+            }
+        }
+    }
+
+    /// A stem that absorbs 아/어 (나, 가, 서) does not show it again before
+    /// 시/EP: 짜증나셨죠 = 나/VV + 시/EP + 었/EP + 죠/EF, not 나 + 아/EC + 시/EP.
+    fn fix_ec_before_ep(tokens: &mut Vec<Token>) {
+        let mut i = 1;
+        while i + 1 < tokens.len() {
+            let stem = matches!(tokens[i - 1].pos, Pos::VV | Pos::VA | Pos::VX)
+                && absorbed_connective(&tokens[i - 1].text).is_some();
+            let ec = matches!(tokens[i].text.as_str(), "아" | "어") && tokens[i].pos == Pos::EC;
+            let ep = tokens[i + 1].text == "시" && tokens[i + 1].pos == Pos::EP;
+            let same = tokens[i - 1].start == tokens[i].start && tokens[i].start == tokens[i + 1].start;
+            if stem && ec && ep && same {
+                tokens.remove(i);
+                continue;
+            }
+            i += 1;
+        }
+    }
+
+    /// 불/VV + 시/EP spells every form of 부시다 (dazzle, smash): 부셔서, 부시고.
+    /// NIKL 2021 has 부시/VV 11 and 부시/VA 2 against one honorific 불다
+    /// (부세요), so the joined stem wins; 피리를 부셨다 becomes 부시/VV too.
+    fn fix_busi(tokens: &mut Vec<Token>) {
+        let mut i = 0;
+        while i + 1 < tokens.len() {
+            let hit = tokens[i].text == "불" && tokens[i].pos == Pos::VV
+                && tokens[i + 1].text == "시" && tokens[i + 1].pos == Pos::EP
+                && tokens[i].start == tokens[i + 1].start;
+            if hit {
+                replace_tokens(tokens, i..i + 2, &[("부시", Pos::VV)]);
+            }
+            i += 1;
+        }
+    }
+
+    /// 마시/VV right after a predicate's -지/EC is 말다 + 시/EP: 먹지 마셔요 =
+    /// 말/VX + 시/EP + 어요. In NIKL 2021, 187 of these 198 eojeols are 말다
+    /// (말/VX 176, 말/VV 9, 마/VX 2); the other 11 are 마시/VV (망설이지 마시고).
+    fn fix_ji_malda(tokens: &mut Vec<Token>) {
+        let mut i = 1;
+        while i < tokens.len() {
+            let after_ji = tokens[i - 1].text == "지" && tokens[i - 1].pos == Pos::EC
+                && tokens[i - 1].start != tokens[i].start
+                && i >= 2 && matches!(tokens[i - 2].pos, Pos::VV | Pos::VA | Pos::VX | Pos::XSV | Pos::XSA | Pos::EP);
+            if after_ji && tokens[i].text == "마시" && tokens[i].pos == Pos::VV {
+                replace_tokens(tokens, i..i + 1, &[("말", Pos::VX), ("시", Pos::EP)]);
+                i += 2;
+                continue;
+            }
+            i += 1;
         }
     }
 

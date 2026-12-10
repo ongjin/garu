@@ -2028,3 +2028,67 @@ fn issue16_followup_keeps_other_readings() {
         ("한", MM), ("가지", NNB), ("만", JX), ("물어보", VV), ("ㄹ게", EF),
     ]);
 }
+
+#[test]
+fn issue16_remaining_cases() {
+    // 이슈 #16 잔여: 체언 뒤 줄어든 계사, 수 + 단위 + 계사, 어절 첫 셔(시다),
+    // 부시다, -지 마시-, 나 뒤 아/EC, 축약 표의 뒀(연구 이력 #97).
+    use Pos::{EC, EF, EP, ETM, JKO, JKS, JX, MAG, NNB, NNG, NP, SF, SN, VA, VCP, VV, VX};
+    let analyzer = load_analyzer();
+    assert_analysis(&analyzer, "아버지는 교수셔서 바쁘세요.", &[
+        ("아버지", NNG), ("는", JX), ("교수", NNG), ("이", VCP), ("시", EP), ("어서", EC),
+        ("바쁘", VA), ("세요", EF), (".", SF),
+    ]);
+    assert_analysis(&analyzer, "노랜데 좋더라.", &[
+        ("노래", NNG), ("이", VCP), ("ㄴ데", EC), ("좋", VA), ("더라", EF), (".", SF),
+    ]);
+    assert_analysis(&analyzer, "36.5도인 체온.", &[
+        ("36.5", SN), ("도", NNB), ("이", VCP), ("ㄴ", ETM), ("체온", NNG), (".", SF),
+    ]);
+    assert_analysis(&analyzer, "4시면 문을 닫는다.", &[
+        ("4", SN), ("시", NNB), ("이", VCP), ("면", EC), ("문", NNG), ("을", JKO),
+        ("닫", VV), ("는다", EF), (".", SF),
+    ]);
+    assert_analysis(&analyzer, "레몬이 셔서 못 먹겠어.", &[
+        ("레몬", NNG), ("이", JKS), ("시", VA), ("어서", EC), ("못", MAG), ("먹", VV),
+        ("겠", EP), ("어", EF), (".", SF),
+    ]);
+    assert_analysis(&analyzer, "눈이 부셔서 앞이 안 보여.", &[
+        ("눈", NNG), ("이", JKS), ("부시", VV), ("어서", EC), ("앞", NNG), ("이", JKS),
+        ("안", MAG), ("보이", VV), ("어", EF), (".", SF),
+    ]);
+    assert_analysis(&analyzer, "먹지 마셔요.", &[
+        ("먹", VV), ("지", EC), ("말", VX), ("시", EP), ("어요", EF), (".", SF),
+    ]);
+    assert_analysis(&analyzer, "짜증나셨죠?", &[
+        ("짜증", NNG), ("나", VV), ("시", EP), ("었", EP), ("죠", EF), ("?", SF),
+    ]);
+    assert_analysis(&analyzer, "차 키 어디 뒀어?", &[
+        ("차", NNG), ("키", NNG), ("어디", NP), ("두", VV), ("었", EP), ("어", EF), ("?", SF),
+    ]);
+
+    let mut legacy = load_analyzer();
+    legacy.use_legacy_promise_endings();
+    assert_analysis(&legacy, "36.5도인 체온.", &[
+        ("36.5", SN), ("도", NNB), ("이", VCP), ("ㄴ", ETM), ("체온", NNG), (".", SF),
+    ]);
+}
+
+#[test]
+fn issue16_remaining_keeps_other_readings() {
+    // 수 뒤가 아닌 위인, -지 뒤가 아닌 마시다, 셔츠, 주시겠- 은 그대로다.
+    use Pos::{EF, EP, JKO, JX, MM, NNB, NNG, SF, SN, VCP, VV};
+    let analyzer = load_analyzer();
+    assert_analysis(&analyzer, "그 사람은 위인이다.", &[
+        ("그", MM), ("사람", NNG), ("은", JX), ("위인", NNG), ("이", VCP), ("다", EF), (".", SF),
+    ]);
+    assert_analysis(&analyzer, "물을 마셔요.", &[
+        ("물", NNG), ("을", JKO), ("마시", VV), ("어요", EF), (".", SF),
+    ]);
+    assert_analysis(&analyzer, "셔츠를 샀다.", &[
+        ("셔츠", NNG), ("를", JKO), ("사", VV), ("았", EP), ("다", EF), (".", SF),
+    ]);
+    assert_analysis(&analyzer, "10개 주시겠어요", &[
+        ("10", SN), ("개", NNB), ("주", VV), ("시", EP), ("겠", EP), ("어요", EF),
+    ]);
+}

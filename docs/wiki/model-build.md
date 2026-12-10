@@ -49,7 +49,7 @@
 
 **suffix-충돌 제거 오폭 주의**: 빌더는 코드북에 기능형태소 분석이 있는 명사류(REMOVABLE_POS)를 사전에서 제거하는데(배가/NNG가 배+가를 막는 것 방지), **실제 단어가 지워질 수 있다** — 의대/NNG(freq 480)가 코드북 `의/JKG+대/XPN`(freq 1955)에 밀려 삭제돼 `의대 증원`→의+대 과분해(research-history #38). 수동 검토한 `tech_supplement.txt` 등재 단어만 이 제거에서 보호한다. 대량 반입 목록인 `bulk_supplement.tsv`는 같은 예외를 받지 않으므로, 빌드 후 실제 FST에 반영됐는지 확인한다. 저빈도 복합명사 과분해(의상실 freq 3 → 의+상실)도 수동 supplement freq bump(200이면 충분 — 저빈도 비선형 페널티 구간만 벗어나면 됨)로 수리.
 
-**불규칙 활용 증강** (Section 7 코드북, `build_codebook_model.py`): `augment_irregular_conjugations`가 content_dict의 ㅂ/ㄷ/ㅅ/르/ㅡ탈락/ㅎ 어간을 `SUFFIX_COMBOS`(어/었/은/을/으니…) 활용형으로 펼쳐 코드북에 넣는다. ㅂ불규칙 과거(추웠다=춥+었), ㅅ불규칙(`IRREG_SIOT_STEMS`, 저었다=젓+었), ㅡ탈락 과거(아팠다=아프+었, ㅆ-병합)까지 커버. `augment_irregular_honorific`은 ㅂ/ㄷ/ㅅ 어간+존댓말(고우시다=곱+으시+다, 걸으신다=걷+으시, 저으신다=젓+으시)을 어절 단위로 주입 — `augment_honorific`(자음어간 접미사만)이 못 잡는 불규칙 surface prefix 붕괴를 막음. 회귀 가드 `training/test_irregular_restore.py`(과거·존댓말·정칙불변). 정칙 ㅂ(좁다)·계사(이었다)는 과대생성돼도 실텍스트에 없어 무해(v15k 무회귀로 확인). `augment_vowel_honorific`은 모음 어간 뒤 `시+어` 축약 어미(`셔`·`셔서`·`셔요`·`셔야`·`셔도`)를 넣는다. 빈도는 NIKL 2021 어절 수에 3.5를 곱했다. 코드북의 `시면`·`시고` 빈도를 NIKL 2021 어절 수로 나눈 값이다. 같은 함수가 `나` + 어미 23형태(`나실`, `나셨어요`)를 빈도 100으로 넣는다. 사전에서 `나`의 두 품사 자리가 NP·JC라 `나/VV` 아크가 없다. 래티스는 코드북 항목을 단어 안에서도 맞추므로 빈도 1,000과 300에서는 `잘나셨다`가 `잘/MAG 나/VV`로 쪼개졌다. 손으로 적은 축약 표의 `켰`은 `켜+었`이다(NIKL 2021 어간 `켜/VV` 11, `키/VV` 0, research-history #96).
+**불규칙 활용 증강** (Section 7 코드북, `build_codebook_model.py`): `augment_irregular_conjugations`가 content_dict의 ㅂ/ㄷ/ㅅ/르/ㅡ탈락/ㅎ 어간을 `SUFFIX_COMBOS`(어/었/은/을/으니…) 활용형으로 펼쳐 코드북에 넣는다. ㅂ불규칙 과거(추웠다=춥+었), ㅅ불규칙(`IRREG_SIOT_STEMS`, 저었다=젓+었), ㅡ탈락 과거(아팠다=아프+었, ㅆ-병합)까지 커버. `augment_irregular_honorific`은 ㅂ/ㄷ/ㅅ 어간+존댓말(고우시다=곱+으시+다, 걸으신다=걷+으시, 저으신다=젓+으시)을 어절 단위로 주입 — `augment_honorific`(자음어간 접미사만)이 못 잡는 불규칙 surface prefix 붕괴를 막음. 회귀 가드 `training/test_irregular_restore.py`(과거·존댓말·정칙불변). 정칙 ㅂ(좁다)·계사(이었다)는 과대생성돼도 실텍스트에 없어 무해(v15k 무회귀로 확인). `augment_vowel_honorific`은 모음 어간 뒤 `시+어` 축약 어미(`셔`·`셔서`·`셔요`·`셔야`·`셔도`)를 넣는다. 빈도는 NIKL 2021 어절 수에 3.5를 곱했다. 코드북의 `시면`·`시고` 빈도를 NIKL 2021 어절 수로 나눈 값이다. 같은 함수가 `나` + 어미 23형태(`나실`, `나셨어요`)를 빈도 100으로 넣는다. 사전에서 `나`의 두 품사 자리가 NP·JC라 `나/VV` 아크가 없다. 래티스는 코드북 항목을 단어 안에서도 맞추므로 빈도 1,000과 300에서는 `잘나셨다`가 `잘/MAG 나/VV`로 쪼개졌다. 손으로 적은 축약 표의 `켰`은 `켜+었`이다(NIKL 2021 어간 `켜/VV` 11, `키/VV` 0, research-history #96). 표의 분석이 Part A가 데이터에서 만든 항목에 이미 있으면 빈도를 표 값으로 올린다. 전에는 그대로 두어 `뒀`(30)·`챘`(10)·`댔`(12)이 `MIN_SUFFIX_FREQ`에 걸려 빠졌다(research-history #97). 표 빈도가 50인 `뤘`·`샜`은 지금도 빠진다.
 
 **Section 19 (사다·살다 문맥 분류)**. 정본은 `training/codebook_data/homograph.q8`이다. 12바이트 헤더(bias·scale·특징 수) 다음에 FNV-1a u32 해시와 int8 계수가 해시 순으로 들어간다. Section 19가 없는 기존 GMDL도 읽을 수 있다. 2021년 학습 문서에서 대상 어절을 가리고 좌우 네 어절로 학습했다. [학습 재현](../../training/ambiguity/README.md#section-19) · [평가와 비용](promise-residuals.md)
 
@@ -144,6 +144,8 @@ python3 training/lexicon/replay.py --baseline /tmp/garu-baseline-3229d92.gmdl
 - `training/neural/prepare_data.py`, `training/neural/experiment_all.py` — *(폐기된 CNN 학습용. 현재 분석기는 CNN 미사용 — `research-history.md` 참조)*
 
 ## 이력
+
+- 2026-12-10 이슈 #16 잔여로 `augment_contractions`의 손으로 적은 축약 표가 Part A 항목에 이미 있는 분석의 빈도를 표 값으로 올리게 했다(`뒀`·`챘`·`댔`). raw는 Section 7만 39B 늘었다(44,783→44,786패턴). string table은 64,556B 그대로다. 모델 1,511,807B(−123B), SHA-256 `41fc8a67adb1606a1093f8da5203bd22381b092273aaf5b3f6c7e7ec0b5391f3`.
 
 - 2026-12-10 이슈 #16 후속으로 `augment_vowel_honorific`(모음 어간 뒤 `셔` 축약 6항목, `나` + 어미 23항목)을 더하고 축약 표의 `켰`을 `켜+었`으로 고쳤다. raw는 Section 7만 622B 늘었다(44,754→44,783패턴). string table은 64,556B 그대로다. 모델 1,511,930B(−703B), SHA-256 `d57c85eba5bf754502b1bd2b08d23af353fef9ca7d74efd4ff934bd1216892c6`.
 

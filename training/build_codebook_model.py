@@ -838,14 +838,15 @@ def augment_contractions(codebook: dict) -> dict:
         if char not in codebook:
             codebook[char] = [{"morphemes": morphs, "freq": freq}]
             added += 1
-        # If it exists but doesn't have this analysis, add it
+        # If it exists, add the analysis or raise it to the table frequency.
+        # Part A derives some of these from rare data (뒀 → 두+었 at 30), and
+        # MIN_SUFFIX_FREQ would then drop the entry despite the table value.
         else:
-            existing_keys = set()
-            for a in codebook[char]:
-                existing_keys.add(tuple(tuple(m) for m in a["morphemes"]))
-            new_key = tuple(tuple(m) for m in morphs)
-            if new_key not in existing_keys:
+            same = [a for a in codebook[char] if a["morphemes"] == morphs]
+            if not same:
                 codebook[char].append({"morphemes": morphs, "freq": freq})
+            for a in same:
+                a["freq"] = max(a["freq"], freq)
 
     # Dialect endings: bypass MIN_SUFFIX_FREQ filter (same as jamo suffixes above)
     DIALECT_SUFFIXES = {

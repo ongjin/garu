@@ -100,11 +100,17 @@ build_lattice(text)          # 아크 생성 (사전 + 코드북 + 재구성 전
 - `fix_mwo_exist`: 단독 어절 `뭐/IC` 다음 어절이 `있`으로 시작하고 종결어미를 가지면 NP로 바꾼다(`공휴일 뭐 있어`). 연결·관형형 앞의 군말 `뭐`는 그대로 둔다.
 - `fix_dae_bo`: 단독 어절 `하나`·`둘`·`셋`·`넷`(NR) 뒤 단독 어절 `대/NNB`의 다음 어절이 `보`와 어미뿐이면 `대/VV 어/EC 보/VX`로 바꾼다(`하나 대 봐`). 고유어 수사는 단위 앞에서 `한`·`두`·`세`·`네`로 쓰므로 이 자리의 `대`는 단위가 아니다. `하나 대 둘`은 그대로다.
 - `fix_bare_stem`: 문장부호 앞에 어미 없이 남은 어간(`기억나?`)에 어간 모음이 흡수한 `아`·`어`를 EF로 복원한다. 부호가 없으면 판별기가 구어로 볼 때만 복원한다(`그때 생각나`). 부호 없는 제목형 어간(`안끝나`)은 문어로 판별돼 그대로 남는다.
+- `fix_counter_copula`: 숫자 뒤 단위와 계사가 체언 한 낱말로 붙거나(`6위인`의 `위인/NNG`, `3명이란`의 `이란/NNP`) 계사 없이 나뉜 것(`4시면`의 `시/NNB 면/EC`, `3분일`의 `분/NNB 일/NNG`)을 단위/NNB + `이/VCP` + 어미로 바꾼다. 단위 목록은 `COUNTERS`다.
+- `fix_hidden_copula`: 모음으로 끝나는 체언 바로 뒤 어미 앞에 `이/VCP`를 넣는다(`노랜데`, `교수셔서`). 대상 어미는 `ENDINGS` 17개와 2음절 이상 체언 뒤 `시/EP`다. `었/EP`·`고/EC`·`면/EC`·`ㄴ/ETM` 앞의 체언은 대개 어간을 잘못 읽은 것이라 뺐다.
+- `fix_initial_si`·`fix_ec_before_ep`: 어절 첫 `시/EP` + `어` 어미를 `시/VA`로 바꾸고(`레몬이 셔서`), `아/어`를 흡수하는 어간 뒤 `아/어 EC + 시/EP`의 EC를 지운다(`짜증나셨죠`).
+- `fix_ji_malda`·`fix_busi`: 용언 뒤 `-지` 다음 어절 첫 `마시/VV`를 `말/VX 시/EP`로(`먹지 마셔요`), `불/VV + 시/EP`를 `부시/VV`로 바꾼다(`부셔서`). 높임 `불다`(`피리를 부셨다`)도 `부시/VV`가 된다.
 - `fix_polite_yo`: `네/EF 요/EC`, `군/NNG 요/JX`, `ㄴ가/EC 요/JX`를 합친 EF로 바꾼다.
 - `fix_off_verb`·`fix_owner_kkeo`: 을/를이나 끄다의 목적어 명사(`OFF_OBJECTS`) 뒤 `꺼/NNB`를 `끄/VV + 어`로, 목록 밖 명사 뒤 문장 끝 `끄/VV 어야/EC`를 `꺼/NNB 이/VCP 야/EF`로 바꾼다(`불 꺼`, `누구 꺼야`).
 - `fix_go_rae`·`fix_play_rae`: 문장 끝 `갈래/NNG`(수사·관형어 뒤와 따옴표 안 제외)와 같이·랑·에서 등 뒤의 `놀래/VV`를 `가/VV ㄹ래/EF`, `놀/VV 래/EF`로 바꾼다.
 - `fix_go_causative`: 되다 앞, 또는 가는 단서가 있는 하다 앞의 `가게/NNG`를 `가/VV 게/EC`로 바꾼다(`빨리 가게 해줘`, `거기 가게 되면`).
 - `fix_joined_gaya`·`fix_give_verb`: 붙여 쓴 `가야돼`·`가야해`, `줄래`, `주시겠어요`의 `가야/NNP`·`야하/VA`·`줄/VV`·`주시/NNG`를 가다·주다로 바꾼다.
+
+`fix_counter_copula`부터 `fix_busi`까지 여섯 규칙은 체언을 어간으로 다시 읽는 규칙들 다음, `fix_polite_yo` 앞에서 돈다. `fix_give_verb`보다 먼저 돌면 `주시/NNG + 겠` 사이에 계사가 들어가 `10개 주시겠어요`가 고쳐지지 않는다(research-history #97).
 
 ⚠️ **`요` 종결의 표기 충돌**. 재순위 학습 정답(NIKL)은 `네/EF + 요/JX`처럼 나눈다. 후보 후처리 `fix_yo_jx_merge`는 품사가 맞는 쌍을 `네요/EF`로 합치므로, `요`가 따로 남은 후보는 품사가 틀린 것(`네/EF 요/EC`, `군/NNG 요/JX`)뿐이다. 재순위는 합친 어미에 음의 가중치를 배워 Viterbi 1위 `군요/EF`를 이런 후보로 바꾼다. `fix_polite_yo`가 v15k 골드의 합친 표기로 되돌리지만, 나눈 표기를 쓰는 2025 참조에서는 감점이다. 공개 출력 형식을 정답으로 한 Section 14 재학습은 dev +0.01pp에 그치고 `옷 가게`와 수사 뒤 `장`의 선택을 흔들어 채택하지 않았다(research-history #92). 이 출력 규칙을 유지한다.
 
@@ -159,6 +165,7 @@ sample $(pgrep -n analyze_batch) 12 -mayDie -f prof.txt
 
 ## 이력
 
+- 2026-12-10 출력 규칙 `fix_counter_copula`·`fix_hidden_copula`·`fix_initial_si`·`fix_ec_before_ep`·`fix_ji_malda`·`fix_busi`와 실행 순서를 기록(issue #16 잔여, research-history #97).
 - 2026-12-10 체인 규칙 `fix_gajigo_after_ef`, `fix_vx_main`의 `-게` 조건, 수 뒤 `도로` 분리와 출력 규칙 `fix_counter_gaji`·`fix_dae_bo`를 기록(issue #16 후속, research-history #96).
 - 2026-12-10 숫자 위치의 A3·오타 교정 제외, 재순위 교체의 조사 이형태 조건, 판별기를 쓰는 출력 규칙(`fix_bare_stem`, `fix_bare_degree`)과 `fix_initial_ramen`·`fix_mwo_exist`를 기록(issue #16, research-history #95).
 - 2026-12-10 경계가 밀린 캐시 항목의 증상과 점검 방법, 남긴 세 항목을 함정에 기록(issue #15, research-history #94).
