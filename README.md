@@ -283,6 +283,20 @@ await search(db, { term: '먹다' })  // ← 매치됨
 
 ---
 
+## 사용 사례
+
+가루를 의존성으로 쓰는 공개 프로젝트입니다.
+
+| 프로젝트 | 가루를 쓰는 자리 |
+|---|---|
+| [anchormind](https://github.com/JinHo-von-Choi/anchormind) | AI 중장기 기억 MCP 서버입니다. 저장한 기억과 질의를 토큰으로 나눌 때 한글 구간의 형태소 분석을 가루에 맡깁니다. |
+| [zipge](https://github.com/soysaucecrab/zipge) | 정적 사이트에 붙이는 브라우저 내 검색 엔진입니다. 한국어 형태소 매칭에 가루를 씁니다. |
+| [jdgrid-news](https://github.com/pplenty/jdgrid-news) | 뉴스 모음 프로젝트입니다. 기사에서 한국어 키워드를 뽑을 때 가루의 명사 추출을 씁니다. |
+
+가루를 쓰는 프로젝트가 있다면 [이슈](https://github.com/ongjin/garu/issues)로 알려 주세요. 목록에 추가하겠습니다.
+
+---
+
 ## 자주 묻는 질문 (FAQ)
 
 **Garu(가루)는 무엇인가요?**

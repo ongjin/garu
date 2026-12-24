@@ -213,6 +213,18 @@ await insert(db, { title: '학교에서 점심을 먹었다' })
 await search(db, { term: '먹다' })  // ← matches
 ```
 
+## Used by
+
+Open-source projects that depend on garu-ko:
+
+| Project | Where garu-ko fits |
+|---|---|
+| [anchormind](https://github.com/JinHo-von-Choi/anchormind) | A long-term memory MCP server for AI agents. It runs the Hangul parts of stored memories and queries through garu-ko when it tokenizes them. |
+| [zipge](https://github.com/soysaucecrab/zipge) | An in-browser search engine for static sites. It uses garu-ko for Korean morpheme matching. |
+| [jdgrid-news](https://github.com/pplenty/jdgrid-news) | A news aggregator. It extracts Korean keywords from articles with garu-ko's noun extraction. |
+
+If your project uses garu-ko, open an [issue](https://github.com/ongjin/garu/issues) and it will be added here.
+
 ## FAQ
 
 **What is garu-ko?**
